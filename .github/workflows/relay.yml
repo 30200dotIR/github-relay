@@ -1,0 +1,108 @@
+name: HTTP Relay
+
+on:
+  repository_dispatch:
+    types: [relay]
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Execute HTTP request via relay
+        env:
+          RELAY_METHOD: ${{ github.event.client_payload.method }}
+          RELAY_URL: ${{ github.event.client_payload.url }}
+          RELAY_HEADERS: ${{ toJson(github.event.client_payload.headers) }}
+          RELAY_BODY: ${{ github.event.client_payload.body }}
+          RELAY_TIMEOUT: ${{ github.event.client_payload.timeout }}
+        run: |
+          python3 << 'PYEOF'
+          import subprocess, json, base64, os, time, tempfile
+
+          method  = os.environ.get('RELAY_METHOD', 'GET').upper()
+          url     = os.environ.get('RELAY_URL', '')
+          timeout = int(os.environ.get('RELAY_TIMEOUT') or '30')
+          body    = os.environ.get('RELAY_BODY', '') or ''
+
+          headers_raw = os.environ.get('RELAY_HEADERS', '{}') or '{}'
+          try:
+              headers = json.loads(headers_raw) if headers_raw not in ('null', '') else {}
+          except Exception:
+              headers = {}
+
+          cmd = [
+              'curl', '-s',
+              '-X', method,
+              '--max-time', str(timeout),
+              '-w', '\n__STATUS__:%{http_code}\n__CTYPE__:%{content_type}',
+          ]
+
+          for k, v in headers.items():
+              cmd += ['-H', f'{k}: {v}']
+
+          if body:
+              cmd += ['--data-raw', body]
+
+          with tempfile.NamedTemporaryFile(delete=False, suffix='.bin') as tmp:
+              tmp_path = tmp.name
+
+          cmd += ['-o', tmp_path, url]
+
+          start = int(time.time() * 1000)
+          proc  = subprocess.run(cmd, capture_output=True, text=True)
+          end   = int(time.time() * 1000)
+          duration = end - start
+
+          os.makedirs('/tmp/relay-result', exist_ok=True)
+
+          if proc.returncode != 0:
+              result = {
+                  'ok': False,
+                  'status': None,
+                  'content_type': None,
+                  'body_b64': None,
+                  'duration_ms': duration,
+                  'error': f'curl failed (exit {proc.returncode}): {proc.stderr.strip()}'
+              }
+          else:
+              stdout = proc.stdout or ''
+              http_status = 0
+              content_type = ''
+              for line in stdout.splitlines():
+                  if line.startswith('__STATUS__:'):
+                      raw = line.split(':', 1)[1]
+                      http_status = int(raw) if raw.isdigit() else 0
+                  elif line.startswith('__CTYPE__:'):
+                      content_type = line.split(':', 1)[1]
+
+              try:
+                  with open(tmp_path, 'rb') as f:
+                      body_bytes = f.read()
+                  body_b64 = base64.b64encode(body_bytes).decode('utf-8')
+              except Exception as e:
+                  body_b64 = ''
+
+              result = {
+                  'ok': True,
+                  'status': http_status,
+                  'content_type': content_type,
+                  'body_b64': body_b64,
+                  'duration_ms': duration,
+                  'error': None
+              }
+
+          with open('/tmp/relay-result/result.json', 'w') as f:
+              json.dump(result, f)
+
+          print(json.dumps(result, indent=2))
+          PYEOF
+
+      - name: Upload result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: /tmp/relay-result/result.json
+          retention-days: 1
