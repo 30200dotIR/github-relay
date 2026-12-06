@@ -82,19 +82,15 @@ class GitHubRelay:
             with request.urlopen(e.headers["Location"]) as resp:
                 return resp.read()
 
-    def _dispatch(self, req_id: str, method: str, url: str, body=None, headers=None, timeout: int = 30) -> None:
-        payload = {
-            "event_type": "relay",
-            "client_payload": {
-                "id": req_id,
-                "method": method.upper(),
-                "url": url,
-                "headers": headers or {},
-                "body": body or "",
-                "timeout": timeout,
-            },
-        }
-        self._gh("POST", f"/repos/{self.owner}/{self.repo}/dispatches", payload)
+    def _dispatch(self, req_id: str, method: str, url: str, body=None, headers=None, timeout: int = 30,
+                  requests=None) -> None:
+        payload = {"id": req_id}
+        if requests is not None:
+            payload["requests"] = requests
+        else:
+            payload.update({"method": method.upper(), "url": url, "headers": headers or {}, "body": body or "",
+                            "timeout": timeout})
+        self._gh("POST", f"/repos/{self.owner}/{self.repo}/dispatches", {"event_type": "relay", "client_payload": payload})
 
     def _find_run(self, req_id: str) -> dict | None:
         # The workflow names each run "relay <id>", so this finds our own run even when others run at the same time.
@@ -139,6 +135,24 @@ class GitHubRelay:
         self._dispatch(req_id, method, url, body, headers, timeout)
         run = self._wait_for_run(req_id)
         return GitHubRelayResponse(self._download_artifact(run["id"]))
+
+    def batch(self, requests: list) -> list:
+        """Up to 20 requests in one runner start, run in parallel; answers in the same order.
+
+        Each item: {"method": "GET", "url": "...", "headers": {...}, "body": ..., "timeout": 30} (only url is needed).
+        """
+        items = []
+        for r in requests[:20]:
+            r = dict(r)
+            if isinstance(r.get("body"), (dict, list)):
+                r["body"] = json.dumps(r["body"])
+                r["headers"] = {"Content-Type": "application/json", **(r.get("headers") or {})}
+            r["method"] = str(r.get("method") or "GET").upper()
+            items.append(r)
+        req_id = os.urandom(8).hex()
+        self._dispatch(req_id, "", "", requests=items)
+        run = self._wait_for_run(req_id)
+        return [GitHubRelayResponse(x) for x in self._download_artifact(run["id"]).get("results", [])]
 
     def get(self, url: str, headers=None) -> GitHubRelayResponse:
         return self.relay("GET", url, headers=headers)

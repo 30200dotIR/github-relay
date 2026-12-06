@@ -99,11 +99,11 @@ class GitHubRelay
         return $data;
     }
 
-    private function dispatch(string $id, string $method, string $url, mixed $body, array $headers, int $timeout): void
+    private function dispatch(string $id, string $method, string $url, mixed $body, array $headers, int $timeout, ?array $requests = null): void
     {
         $payload = [
             'event_type'     => 'relay',
-            'client_payload' => [
+            'client_payload' => $requests !== null ? ['id' => $id, 'requests' => $requests] : [
                 'id'      => $id,
                 'method'  => strtoupper($method),
                 'url'     => $url,
@@ -187,6 +187,31 @@ class GitHubRelay
         $run = $this->waitForRun($id);
         $data        = $this->downloadArtifact((int) $run['id']);
         return new GitHubRelayResponse($data);
+    }
+
+    /**
+     * Up to 20 requests in one runner start, run in parallel; answers in the same order.
+     * Each item: ['method' => 'GET', 'url' => '…', 'headers' => [...], 'body' => …] (only url is needed).
+     * @return GitHubRelayResponse[]
+     */
+    public function batch(array $requests): array
+    {
+        $items = [];
+        foreach (array_slice($requests, 0, 20) as $r) {
+            $headers = $r['headers'] ?? [];
+            $body    = $r['body'] ?? '';
+            if (is_array($body) || is_object($body)) {
+                $body    = json_encode($body);
+                $headers = array_merge(['Content-Type' => 'application/json'], $headers);
+            }
+            $items[] = ['method' => strtoupper($r['method'] ?? 'GET'), 'url' => $r['url'], 'headers' => (object) $headers,
+                        'body' => $body, 'timeout' => $r['timeout'] ?? 30];
+        }
+        $id = bin2hex(random_bytes(8));
+        $this->dispatch($id, '', '', null, [], 30, $items);
+        $run  = $this->waitForRun($id);
+        $data = $this->downloadArtifact((int) $run['id']);
+        return array_map(fn($x) => new GitHubRelayResponse($x), $data['results'] ?? []);
     }
 
     public function get(string $url, array $headers = []): GitHubRelayResponse

@@ -22,64 +22,72 @@ jobs:
       - name: Execute HTTP request
         run: |
           python3 << 'PYEOF'
-          import subprocess, json, base64, os, time, tempfile, re
+          import base64, json, os, re, subprocess, tempfile, time
+          from concurrent.futures import ThreadPoolExecutor
 
           payload = json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('client_payload') or {}
-          req_id  = str(payload.get('id') or '')
-          method  = str(payload.get('method') or 'GET').upper()
-          url     = str(payload.get('url') or '')
-          body    = payload.get('body') or ''
-          headers = payload.get('headers') or {}
-          try:
-              timeout = max(1, min(int(payload.get('timeout') or 30), 240))
-          except (TypeError, ValueError):
-              timeout = 30
-
+          req_id = str(payload.get('id') or '')
           os.makedirs('/tmp/relay-result', exist_ok=True)
-          start = int(time.time() * 1000)
+          METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 
-          def done(result):
-              result.update({'id': req_id, 'duration_ms': int(time.time() * 1000) - start})
-              with open('/tmp/relay-result/result.json', 'w') as f:
-                  json.dump(result, f)
+          def fail(msg, start):
+              return {'ok': False, 'status': None, 'content_type': None, 'body_b64': None, 'error': msg,
+                      'duration_ms': int(time.time() * 1000) - start}
+
+          def run(req):
+              """One request with curl; returns its result (never raises)."""
+              start = int(time.time() * 1000)
+              method = str(req.get('method') or 'GET').upper()
+              url = str(req.get('url') or '')
+              body = req.get('body') or ''
+              headers = req.get('headers') or {}
+              try:
+                  timeout = max(1, min(int(req.get('timeout') or 30), 240))
+              except (TypeError, ValueError):
+                  timeout = 30
+              if method not in METHODS:
+                  return fail(f'unsupported method {method}', start)
+              if not re.match(r'^https?://', url):
+                  return fail('url must start with http:// or https://', start)
+              cmd = ['curl', '-sS', '--compressed', '-X', method, '--max-time', str(timeout),  # --compressed: gzip answers come back plain
+                     '-w', '\n__STATUS__:%{http_code}\n__CTYPE__:%{content_type}']
+              if isinstance(headers, dict):
+                  for k, v in headers.items():
+                      if '\n' in f'{k}{v}' or '\r' in f'{k}{v}':
+                          continue  # no header injection
+                      cmd += ['-H', f'{k}: {v}']
+              if body:
+                  cmd += ['--data-raw', body if isinstance(body, str) else json.dumps(body)]
+              tmp_path = tempfile.NamedTemporaryFile(delete=False, suffix='.bin').name
+              proc = subprocess.run(cmd + ['-o', tmp_path, url], capture_output=True, text=True)
+              if proc.returncode != 0:
+                  return fail(f'curl failed (exit {proc.returncode}): {proc.stderr.strip()}', start)
+              status, ctype = 0, ''
+              for line in (proc.stdout or '').splitlines():
+                  if line.startswith('__STATUS__:'):
+                      raw = line.split(':', 1)[1]
+                      status = int(raw) if raw.isdigit() else 0
+                  elif line.startswith('__CTYPE__:'):
+                      ctype = line.split(':', 1)[1]
+              with open(tmp_path, 'rb') as f:
+                  body_b64 = base64.b64encode(f.read()).decode()
+              # ok: the target answered with a 2xx status. Any answer is still returned with its status.
+              return {'ok': 200 <= status < 300, 'status': status, 'content_type': ctype, 'body_b64': body_b64,
+                      'error': None, 'duration_ms': int(time.time() * 1000) - start}
+
+          # Batch mode: `requests` (up to 20) all run at once in this one runner; otherwise a single request.
+          batch = payload.get('requests')
+          if isinstance(batch, list):
+              batch = [r for r in batch if isinstance(r, dict)][:20]
+              with ThreadPoolExecutor(max_workers=10) as pool:
+                  results = list(pool.map(run, batch))
+              result = {'id': req_id, 'batch': True, 'results': results}
+              print(f"relay {req_id}: batch of {len(results)}, statuses={[r['status'] for r in results]}")
+          else:
+              result = dict(run(payload), id=req_id)
               print(f"relay {req_id}: status={result.get('status')} error={'yes' if result.get('error') else 'no'}")
-
-          if method not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'):
-              done({'ok': False, 'status': None, 'content_type': None, 'body_b64': None, 'error': f'unsupported method {method}'})
-              raise SystemExit(0)
-          if not re.match(r'^https?://', url):
-              done({'ok': False, 'status': None, 'content_type': None, 'body_b64': None, 'error': 'url must start with http:// or https://'})
-              raise SystemExit(0)
-
-          cmd = ['curl', '-sS', '--compressed', '-X', method, '--max-time', str(timeout),  # --compressed: gzip answers come back plain
-                 '-w', '\n__STATUS__:%{http_code}\n__CTYPE__:%{content_type}']
-          if isinstance(headers, dict):
-              for k, v in headers.items():
-                  if '\n' in f'{k}{v}' or '\r' in f'{k}{v}':
-                      continue  # no header injection
-                  cmd += ['-H', f'{k}: {v}']
-          if body:
-              cmd += ['--data-raw', body if isinstance(body, str) else json.dumps(body)]
-          tmp_path = tempfile.NamedTemporaryFile(delete=False, suffix='.bin').name
-          cmd += ['-o', tmp_path, url]
-
-          proc = subprocess.run(cmd, capture_output=True, text=True)
-          if proc.returncode != 0:
-              done({'ok': False, 'status': None, 'content_type': None, 'body_b64': None,
-                    'error': f'curl failed (exit {proc.returncode}): {proc.stderr.strip()}'})
-              raise SystemExit(0)
-
-          status, ctype = 0, ''
-          for line in (proc.stdout or '').splitlines():
-              if line.startswith('__STATUS__:'):
-                  raw = line.split(':', 1)[1]
-                  status = int(raw) if raw.isdigit() else 0
-              elif line.startswith('__CTYPE__:'):
-                  ctype = line.split(':', 1)[1]
-          with open(tmp_path, 'rb') as f:
-              body_b64 = base64.b64encode(f.read()).decode()
-          # ok: the target answered with a 2xx status. Any answer is still returned with its status.
-          done({'ok': 200 <= status < 300, 'status': status, 'content_type': ctype, 'body_b64': body_b64, 'error': None})
+          with open('/tmp/relay-result/result.json', 'w') as f:
+              json.dump(result, f)
           PYEOF
 
       # Clients download this and delete it. The test page gets its answer from the `results` branch instead, so no

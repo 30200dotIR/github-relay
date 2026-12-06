@@ -67,11 +67,27 @@ class GitHubRelay {
     return text ? JSON.parse(text) : {};  // DELETE and dispatch answer with an empty body
   }
 
-  async _dispatch(id, method, url, body, headers, timeout) {
-    await this._ghRequest('POST', `/repos/${this.owner}/${this.repo}/dispatches`, {
-      event_type: 'relay',
-      client_payload: { id, method: method.toUpperCase(), url, headers: headers ?? {}, body: body ?? '', timeout: timeout ?? 30 },
+  async _dispatch(id, method, url, body, headers, timeout, requests = null) {
+    const client_payload = requests
+      ? { id, requests }
+      : { id, method: method.toUpperCase(), url, headers: headers ?? {}, body: body ?? '', timeout: timeout ?? 30 };
+    await this._ghRequest('POST', `/repos/${this.owner}/${this.repo}/dispatches`, { event_type: 'relay', client_payload });
+  }
+
+  /** Up to 20 requests in one runner start, run in parallel; answers in the same order.
+   *  Each item: { method: 'GET', url, headers, body, timeout } (only url is needed). */
+  async batch(requests) {
+    const items = requests.slice(0, 20).map((r) => {
+      const isJson = r.body !== null && typeof r.body === 'object';
+      return { ...r, method: (r.method || 'GET').toUpperCase(),
+        body: isJson ? JSON.stringify(r.body) : (r.body ?? ''),
+        headers: isJson ? { 'Content-Type': 'application/json', ...(r.headers || {}) } : (r.headers || {}) };
     });
+    const id = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+    await this._dispatch(id, '', '', null, null, null, items);
+    const run = await this._waitForRun(id);
+    const data = await this._downloadArtifact(run.id);
+    return (data.results ?? []).map((x) => new GitHubRelayResponse(x));
   }
 
   // The workflow names each run "relay <id>", so this finds our own run even when others run at the same time.

@@ -115,18 +115,43 @@ class GitHubRelay {
     String? body,
     Map<String, String> headers = const {},
     int timeout = 30,
+    List<Map<String, dynamic>>? requests,
   }) async {
     await _ghRequest('POST', '/repos/$owner/$repo/dispatches', body: {
       'event_type': 'relay',
-      'client_payload': {
-        'id':      id,
-        'method':  method.toUpperCase(),
-        'url':     url,
-        'headers': headers,
-        'body':    body ?? '',
-        'timeout': timeout,
-      },
+      'client_payload': requests != null
+          ? {'id': id, 'requests': requests}
+          : {
+              'id':      id,
+              'method':  method.toUpperCase(),
+              'url':     url,
+              'headers': headers,
+              'body':    body ?? '',
+              'timeout': timeout,
+            },
     });
+  }
+
+  /// Up to 20 requests in one runner start, run in parallel; answers in the same order.
+  /// Each item: {'method': 'GET', 'url': '…', 'headers': {...}, 'body': …} (only 'url' is needed).
+  Future<List<GitHubRelayResponse>> batch(List<Map<String, dynamic>> requests) async {
+    final items = requests.take(20).map((r) {
+      final body = r['body'];
+      final isJson = body is Map || body is List;
+      return {
+        'method': (r['method'] as String? ?? 'GET').toUpperCase(),
+        'url': r['url'],
+        'headers': {if (isJson) 'Content-Type': 'application/json', ...?(r['headers'] as Map?)},
+        'body': isJson ? jsonEncode(body) : (body ?? ''),
+        'timeout': r['timeout'] ?? 30,
+      };
+    }).toList();
+    final rnd = Random.secure();
+    final id = List.generate(8, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    await _dispatch(id, '', '', requests: items);
+    final run = await _waitForRun(id);
+    final data = await _downloadArtifact(run['id'] as int);
+    return [for (final x in (data['results'] as List? ?? [])) GitHubRelayResponse.fromJson(x as Map<String, dynamic>)];
   }
 
   /// The workflow names each run "relay <id>", so this finds our own run even when others run at the same time.
