@@ -49,7 +49,7 @@ jobs:
               done({'ok': False, 'status': None, 'content_type': None, 'body_b64': None, 'error': 'url must start with http:// or https://'})
               raise SystemExit(0)
 
-          cmd = ['curl', '-sS', '-X', method, '--max-time', str(timeout),
+          cmd = ['curl', '-sS', '--compressed', '-X', method, '--max-time', str(timeout),  # --compressed: gzip answers come back plain
                  '-w', '\n__STATUS__:%{http_code}\n__CTYPE__:%{content_type}']
           if isinstance(headers, dict):
               for k, v in headers.items():

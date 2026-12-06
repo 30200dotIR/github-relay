@@ -67,6 +67,21 @@ class GitHubRelay:
         except error.HTTPError as e:
             raise RuntimeError(f"GitHub API {method} {path} failed: {e.status} {e.read().decode()}") from e
 
+    def _download(self, url: str) -> bytes:
+        """GitHub answers with a redirect to its file storage, which refuses the GitHub token: follow it without it."""
+        class _NoRedirect(request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+        opener = request.build_opener(_NoRedirect)
+        try:
+            with opener.open(Request(url, headers=self._headers())) as resp:
+                return resp.read()
+        except error.HTTPError as e:
+            if e.code not in (301, 302, 303, 307, 308):
+                raise
+            with request.urlopen(e.headers["Location"]) as resp:
+                return resp.read()
+
     def _dispatch(self, req_id: str, method: str, url: str, body=None, headers=None, timeout: int = 30) -> None:
         payload = {
             "event_type": "relay",
@@ -103,9 +118,7 @@ class GitHubRelay:
         artifacts = self._gh("GET", f"/repos/{self.owner}/{self.repo}/actions/runs/{run_id}/artifacts")
         for art in artifacts.get("artifacts", []):
             if art.get("name") == "result":
-                req = Request(art["archive_download_url"], headers=self._headers())
-                with request.urlopen(req) as resp:
-                    zip_bytes = resp.read()
+                zip_bytes = self._download(art["archive_download_url"])
                 # Delete it at once: in a public repository anyone could download it until it expires.
                 try:
                     self._gh("DELETE", f"/repos/{self.owner}/{self.repo}/actions/artifacts/{art['id']}")

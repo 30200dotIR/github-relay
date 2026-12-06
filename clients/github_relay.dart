@@ -156,8 +156,14 @@ class GitHubRelay {
     for (final art in (artifacts['artifacts'] as List? ?? [])) {
       if (art['name'] != 'result') continue;
 
+      // GitHub answers with a redirect to its file storage, which refuses the GitHub token: follow it without it.
       final zipUrl = art['archive_download_url'] as String;
-      final resp   = await http.get(Uri.parse(zipUrl), headers: _headers);
+      final first  = http.Request('GET', Uri.parse(zipUrl))
+        ..headers.addAll(_headers)
+        ..followRedirects = false;
+      final head = await http.Response.fromStream(await first.send());
+      final location = head.headers['location'];
+      final resp = location != null ? await http.get(Uri.parse(location)) : head;
 
       if (resp.statusCode >= 400) {
         throw Exception('Failed to download artifact: ${resp.statusCode}');
