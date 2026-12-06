@@ -25,6 +25,15 @@
   .pill.ok { background:color-mix(in srgb, var(--ok) 18%, transparent); color:var(--ok); }
   .pill.bad { background:color-mix(in srgb, var(--bad) 18%, transparent); color:var(--bad); }
   pre { margin:12px 0 0; white-space:pre-wrap; word-break:break-word; font:12.5px/1.5 ui-monospace, Menlo, monospace; max-height:420px; overflow:auto; }
+  .seg { display:flex; gap:4px; padding:4px; background:var(--bg); border-radius:12px; margin-bottom:12px; }
+  .seg-b { flex:1; height:34px; border-radius:9px; background:transparent; color:var(--soft); font:600 14px/1 inherit; }
+  .seg-b.on { background:var(--card); color:var(--text); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .row-res { border-top:1px solid var(--line); padding:10px 0; }
+  .row-res:first-of-type { border-top:0; }
+  .row-res .top { display:flex; gap:8px; align-items:center; font-size:13px; }
+  .row-res .u { color:var(--soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row-res pre { max-height:160px; margin-top:6px; }
+  code { font:12px ui-monospace, Menlo, monospace; }
   .steps { color:var(--soft); font-size:13px; margin-top:8px; min-height:18px; }
   .wait { display:flex; align-items:center; gap:14px; }
   .spin { width:22px; height:22px; border-radius:50%; border:2.5px solid var(--line); border-top-color:var(--accent); animation:spin .9s linear infinite; flex:none; }
@@ -49,6 +58,19 @@
         <b>Contents: Read and write</b> and <b>Actions: Read</b>.
         <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create one</a>.</div>
     </div>
+    <div class="seg" role="tablist">
+      <button type="button" class="seg-b on" data-mode="single">Single request</button>
+      <button type="button" class="seg-b" data-mode="batch">Batch (up to 20)</button>
+    </div>
+    <div class="field" id="batch-box" hidden>
+      <label for="batch">One request per line: <code>URL</code> or <code>METHOD URL</code></label>
+      <textarea id="batch" style="min-height:130px">https://api.ipify.org?format=json
+https://httpbin.org/uuid
+POST https://httpbin.org/post
+https://httpbin.org/status/404</textarea>
+      <div class="hint">All run in one runner start, in parallel — about as fast as a single request.</div>
+    </div>
+    <div id="single-box">
     <div class="row">
       <div><label for="method">Method</label>
         <select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option></select></div>
@@ -61,6 +83,7 @@
     <div class="field">
       <label for="body">Body (optional)</label>
       <textarea id="body"></textarea>
+    </div>
     </div>
     <button id="send">Send</button>
     <div class="steps" id="steps"></div>
@@ -75,13 +98,21 @@
 
   <div class="card" id="result" hidden>
     <div class="status"><span class="pill" id="code"></span><span id="meta"></span></div>
-    <pre id="out"></pre>
+    <div id="out"></div>
   </div>
 </main>
 <script>
 const OWNER = '30200dotIR', REPO = 'github-relay', API = 'https://api.github.com';
 const $ = (id) => document.getElementById(id);
 $('token').value = localStorage.getItem('relayToken') || '';
+let mode = localStorage.getItem('relayMode') || 'single';
+function setMode(m) {
+  mode = m; localStorage.setItem('relayMode', m);
+  document.querySelectorAll('.seg-b').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  $('batch-box').hidden = m !== 'batch'; $('single-box').hidden = m === 'batch';
+}
+document.querySelectorAll('.seg-b').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
+setMode(mode);
 
 async function gh(method, path, body) {
   const r = await fetch(API + path, { method, headers: {
@@ -121,8 +152,16 @@ $('send').onclick = async () => {
   const started = Date.now();
   wait('Sending', 'Asking GitHub to run the request'); startWait(started);
   try {
-    const d = await gh('POST', `/repos/${OWNER}/${REPO}/dispatches`, { event_type: 'relay', client_payload: {
-      id, deliver: 'branch', key: b64(keyBytes), method: $('method').value, url: $('url').value.trim(), headers, body: $('body').value, timeout: 30 } });
+    let payload = { id, deliver: 'branch', key: b64(keyBytes), method: $('method').value, url: $('url').value.trim(), headers, body: $('body').value, timeout: 30 };
+    if (mode === 'batch') {
+      const requests = $('batch').value.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 20).map((l) => {
+        const m = l.match(/^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(\S+)$/i);
+        return m ? { method: m[1].toUpperCase(), url: m[2] } : { method: 'GET', url: l };
+      });
+      if (!requests.length) throw new Error('Add at least one line.');
+      payload = { id, deliver: 'branch', key: b64(keyBytes), requests };
+    }
+    const d = await gh('POST', `/repos/${OWNER}/${REPO}/dispatches`, { event_type: 'relay', client_payload: payload });
     if (!d.ok) throw new Error(`GitHub refused the request (${d.status}): ${await d.text()}`);
     // Wait for the answer file on the `results` branch.
     let file = null;
@@ -138,12 +177,29 @@ $('send').onclick = async () => {
     const res = JSON.parse(new TextDecoder().decode(plain));
     // Delete it at once: the repository is public.
     gh('DELETE', `/repos/${OWNER}/${REPO}/contents/results/${id}.json`, { message: `done ${id}`, sha: file.sha, branch: 'results' });
+    const decode = (r) => { const t = r.body_b64 ? new TextDecoder().decode(unb64(r.body_b64)) : ''; try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return t; } };
+    if (res.batch) {
+      const lines = payload.requests;
+      const okCount = res.results.filter((r) => r.ok).length;
+      $('code').textContent = `${okCount}/${res.results.length} ok`; $('code').className = 'pill ' + (okCount === res.results.length ? 'ok' : 'bad');
+      $('meta').textContent = `batch · total ${Math.round((Date.now() - started) / 1000)} s`;
+      $('out').replaceChildren(...res.results.map((r, i) => {
+        const el = document.createElement('div'); el.className = 'row-res';
+        const top = document.createElement('div'); top.className = 'top';
+        const pill = Object.assign(document.createElement('span'), { className: 'pill ' + (r.ok ? 'ok' : 'bad'), textContent: r.error ? 'error' : r.status });
+        const u = Object.assign(document.createElement('span'), { className: 'u', textContent: `${lines[i].method} ${lines[i].url} · ${r.duration_ms} ms` });
+        top.append(pill, u);
+        const pre = Object.assign(document.createElement('pre'), { textContent: r.error || decode(r) || '(empty body)' });
+        el.append(top, pre); return el;
+      }));
+      stopWait(); $('result').hidden = false; $('send').disabled = false; return;
+    }
     const text = res.body_b64 ? new TextDecoder().decode(unb64(res.body_b64)) : '';
     let pretty = text; try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch {}
     $('code').textContent = res.error ? 'error' : res.status;
     $('code').className = 'pill ' + (res.ok ? 'ok' : 'bad');
     $('meta').textContent = `${res.content_type || ''} · runner ${res.duration_ms} ms · total ${Math.round((Date.now() - started) / 1000)} s`;
-    $('out').textContent = res.error || pretty || '(empty body)';
+    $('out').replaceChildren(Object.assign(document.createElement('pre'), { textContent: res.error || pretty || '(empty body)' }));
     stopWait(); $('result').hidden = false;
   } catch (e) { stopWait(); step(e.message); }
   $('send').disabled = false;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0 — 2026-12-07
+- **Batch mode**: up to 20 requests in one runner start, in parallel — `batch()` in every client.
+- Test page: Single / Batch switch.
+
 ## 1.2.0 — 2026-12-07
 - `examples/curl.sh`: the whole relay with plain curl.
 - Test page requests no longer leave a result artifact behind.

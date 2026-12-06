@@ -61,6 +61,66 @@ python3 examples/python.py          # → prints the runner's IP
 > Make a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for **this repository only**,
 > with **Actions: Read and write** and **Contents: Read and write**. Step by step: [docs/SETUP.md](docs/SETUP.md).
 
+## 🎛️ Features & options
+
+<table>
+<tr><th>Feature</th><th>What it does</th><th>Example</th></tr>
+<tr><td>📨 <b>Single request</b></td><td>Any method, headers and body.</td><td>
+
+```python
+relay.get("https://api.ipify.org?format=json")
+```
+</td></tr>
+<tr><td>📦 <b>Batch</b></td><td>Up to <b>20</b> requests in <b>one</b> runner start, in parallel — about as fast as one.</td><td>
+
+```python
+relay.batch([
+  {"url": "https://api.ipify.org"},
+  {"method": "POST", "url": "https://httpbin.org/post",
+   "body": {"a": 1}},
+])
+```
+</td></tr>
+<tr><td>📝 <b>JSON bodies</b></td><td>A dict / object body is sent as JSON with the right <code>Content-Type</code>.</td><td>
+
+```python
+relay.post(url, body={"hello": "world"})
+```
+</td></tr>
+<tr><td>🏷️ <b>Custom headers</b></td><td>Sent to the target as they are.</td><td>
+
+```python
+relay.get(url, headers={"Accept": "text/csv"})
+```
+</td></tr>
+<tr><td>⏱️ <b>Timeout</b></td><td>Seconds the runner waits for the target (1–240, default 30).</td><td>
+
+```python
+relay.relay("GET", url, timeout=90)
+```
+</td></tr>
+</table>
+
+### ⚙️ Client options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `token` | — | your fine-grained GitHub token |
+| `owner` | — | the account that owns the relay repository |
+| `repo` | `github-relay` | the relay repository's name |
+| `poll_interval` / `pollInterval` | 4 s | how often to check whether the run finished |
+| `max_wait` / `maxWait` | 120 s | give up after this long |
+
+### 📋 One request
+
+| Field | Example | Meaning |
+|---|---|---|
+| `method` | `"POST"` | `GET` `POST` `PUT` `PATCH` `DELETE` `HEAD` `OPTIONS` |
+| `url` | `"https://api.example.com/v1"` | `http://` or `https://` only |
+| `headers` | `{"Authorization": "Bearer …"}` | sent as they are (line breaks are dropped) |
+| `body` | `{"a": 1}` or `"text"` | objects become JSON |
+| `timeout` | `30` | seconds, 1–240 |
+
 ## 🧰 Clients
 
 | | Language | Client | Example | Needs |
