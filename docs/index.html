@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Relay — test</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f2f2f7; --card:#fff; --text:#111; --soft:#6b6b73; --line:#e5e5ea; --accent:#0a84ff; --ok:#30a46c; --bad:#e5484d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --soft:#98989f; --line:#2c2c2e; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:720px; margin:0 auto; padding:32px 16px 48px; }
+  h1 { font-size:28px; margin:0 0 4px; } p.sub { margin:0 0 24px; color:var(--soft); }
+  .card { background:var(--card); border-radius:16px; padding:18px; margin-bottom:14px; }
+  label { display:block; font-size:13px; color:var(--soft); margin:0 0 6px; }
+  input, select, textarea { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:transparent; color:inherit; font:inherit; }
+  textarea { min-height:90px; font-family:ui-monospace, Menlo, monospace; font-size:13px; }
+  .row { display:grid; grid-template-columns:110px 1fr; gap:10px; margin-bottom:12px; }
+  .field { margin-bottom:12px; }
+  button { width:100%; height:46px; border:0; border-radius:12px; background:var(--accent); color:#fff; font:600 16px/1 inherit; cursor:pointer; transition:transform .12s, opacity .12s; }
+  button:active { transform:scale(.98); } button:disabled { opacity:.55; cursor:default; }
+  .hint { font-size:12px; color:var(--soft); margin-top:6px; }
+  .status { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .pill { padding:3px 10px; border-radius:999px; font-weight:700; font-size:13px; background:var(--line); }
+  .pill.ok { background:color-mix(in srgb, var(--ok) 18%, transparent); color:var(--ok); }
+  .pill.bad { background:color-mix(in srgb, var(--bad) 18%, transparent); color:var(--bad); }
+  pre { margin:12px 0 0; white-space:pre-wrap; word-break:break-word; font:12.5px/1.5 ui-monospace, Menlo, monospace; max-height:420px; overflow:auto; }
+  .steps { color:var(--soft); font-size:13px; margin-top:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>GitHub Relay</h1>
+  <p class="sub">Send an HTTP request from a GitHub Actions runner and see its answer. Takes about 20–40 seconds.</p>
+
+  <div class="card">
+    <div class="field">
+      <label for="token">Your GitHub token</label>
+      <input id="token" type="password" autocomplete="off" placeholder="github_pat_…">
+      <div class="hint">Stays in this browser only (localStorage). A fine-grained token for this repository with
+        <b>Contents: Read and write</b> and <b>Actions: Read</b>.
+        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create one</a>.</div>
+    </div>
+    <div class="row">
+      <div><label for="method">Method</label>
+        <select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option></select></div>
+      <div><label for="url">URL</label><input id="url" value="https://api.ipify.org?format=json"></div>
+    </div>
+    <div class="field">
+      <label for="headers">Headers (JSON, optional)</label>
+      <textarea id="headers" placeholder='{"Accept": "application/json"}'></textarea>
+    </div>
+    <div class="field">
+      <label for="body">Body (optional)</label>
+      <textarea id="body"></textarea>
+    </div>
+    <button id="send">Send</button>
+    <div class="steps" id="steps"></div>
+  </div>
+
+  <div class="card" id="result" hidden>
+    <div class="status"><span class="pill" id="code"></span><span id="meta"></span></div>
+    <pre id="out"></pre>
+  </div>
+</main>
+<script>
+const OWNER = '30200dotIR', REPO = 'github-relay', API = 'https://api.github.com';
+const $ = (id) => document.getElementById(id);
+$('token').value = localStorage.getItem('relayToken') || '';
+
+async function gh(method, path, body) {
+  const r = await fetch(API + path, { method, headers: {
+    Authorization: 'Bearer ' + $('token').value.trim(), Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  return r;
+}
+const step = (t) => { $('steps').textContent = t; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+$('send').onclick = async () => {
+  const token = $('token').value.trim();
+  if (!token) { step('Enter your token first.'); return; }
+  localStorage.setItem('relayToken', token);
+  let headers = {};
+  if ($('headers').value.trim()) { try { headers = JSON.parse($('headers').value); } catch { step('Headers must be JSON.'); return; } }
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+  $('send').disabled = true; $('result').hidden = true;
+  const started = Date.now();
+  try {
+    step('Sending to GitHub…');
+    const d = await gh('POST', `/repos/${OWNER}/${REPO}/dispatches`, { event_type: 'relay', client_payload: {
+      id, deliver: 'branch', method: $('method').value, url: $('url').value.trim(), headers, body: $('body').value, timeout: 30 } });
+    if (!d.ok) throw new Error(`GitHub refused the request (${d.status}): ${await d.text()}`);
+    // Wait for the answer file on the `results` branch.
+    let file = null;
+    while (Date.now() - started < 180000) {
+      step(`Waiting for the runner… ${Math.round((Date.now() - started) / 1000)}s`);
+      await sleep(3000);
+      const r = await gh('GET', `/repos/${OWNER}/${REPO}/contents/results/${id}.json?ref=results`);
+      if (r.ok) { file = await r.json(); break; }
+    }
+    if (!file) throw new Error('No answer within 3 minutes.');
+    const res = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\n/g, '')), (c) => c.charCodeAt(0))));
+    // Delete it at once: the repository is public.
+    gh('DELETE', `/repos/${OWNER}/${REPO}/contents/results/${id}.json`, { message: `done ${id}`, sha: file.sha, branch: 'results' });
+    const text = res.body_b64 ? new TextDecoder().decode(Uint8Array.from(atob(res.body_b64), (c) => c.charCodeAt(0))) : '';
+    let pretty = text; try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+    $('code').textContent = res.error ? 'error' : res.status;
+    $('code').className = 'pill ' + (res.ok ? 'ok' : 'bad');
+    $('meta').textContent = `${res.content_type || ''} · runner ${res.duration_ms} ms · total ${Math.round((Date.now() - started) / 1000)} s`;
+    $('out').textContent = res.error || pretty || '(empty body)';
+    $('result').hidden = false; step('');
+  } catch (e) { step(e.message); }
+  $('send').disabled = false;
+};
+</script>
+</body>
+</html>

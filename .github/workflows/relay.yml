@@ -7,7 +7,8 @@ on:
   repository_dispatch:
     types: [relay]
 
-permissions: {}
+permissions:
+  contents: write # only to hand the answer to the test page (the `results` branch)
 
 jobs:
   relay:
@@ -87,3 +88,21 @@ jobs:
           name: result
           path: /tmp/relay-result/result.json
           retention-days: 1
+
+      # The test page (docs/index.html) can't download artifacts from a browser, so for its requests (`deliver:
+      # "branch"`) the answer is also written to the `results` branch as results/<id>.json. The page reads it through the
+      # API and deletes it. Retried, as several runs may write at the same time.
+      - name: Hand the answer to the test page
+        if: always() && github.event.client_payload.deliver == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQ_ID: ${{ github.event.client_payload.id }}
+        run: |
+          [[ "$REQ_ID" =~ ^[0-9a-f]{8,64}$ ]] || exit 0
+          content=$(base64 -w0 /tmp/relay-result/result.json)
+          for i in 1 2 3 4 5; do
+            gh api -X PUT "repos/${{ github.repository }}/contents/results/$REQ_ID.json" \
+              -f message="result $REQ_ID" -f branch=results -f content="$content" >/dev/null && exit 0
+            sleep $((i * 2))
+          done
+          exit 1
