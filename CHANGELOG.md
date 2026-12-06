@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 — 2026-12-07
+- `examples/curl.sh`: the whole relay with plain curl.
+- Test page requests no longer leave a result artifact behind.
+- Removed the original generation prompt (`docs/claude-code-prompt.md`).
+
 ## 1.1.0 — 2026-12-07
 - Renamed to **GitHub Relay** (`github-relay`); `RelayResponse` is now `GitHubRelayResponse`.
 - Requests and answers no longer appear in the public Actions log.

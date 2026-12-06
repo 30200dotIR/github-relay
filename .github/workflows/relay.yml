@@ -82,8 +82,10 @@ jobs:
           done({'ok': 200 <= status < 300, 'status': status, 'content_type': ctype, 'body_b64': body_b64, 'error': None})
           PYEOF
 
+      # Clients download this and delete it. The test page gets its answer from the `results` branch instead, so no
+      # artifact is made for it (nobody would delete it).
       - name: Upload result
-        if: always()
+        if: always() && github.event.client_payload.deliver != 'branch'
         uses: actions/upload-artifact@v4
         with:
           name: result

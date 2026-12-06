@@ -32,7 +32,10 @@ A request takes about **20–40 seconds** (runner start-up). Use it where reachi
 
 ## Try it
 
-Open the **[live test page](https://30200dotir.github.io/github-relay/)**, paste a token (kept only in your browser) and send a request.
+**Test page:** https://30200dotir.github.io/github-relay/
+
+Paste a token (kept only in your browser), pick a method and URL, and send. The answer comes back encrypted with a
+one-time key and is deleted from the repository once shown.
 
 ## Quick start
 
@@ -81,7 +84,8 @@ final relay = GitHubRelay(token: 'github_pat_…', owner: 'you', repo: 'github-r
 final resp = await relay.get('https://api.ipify.org?format=json');
 ```
 
-Every client has `get`, `post`, `put`, `patch`, `delete` and `relay(method, url, …)`. Runnable examples: [`examples/`](examples).
+Every client has `get`, `post`, `put`, `patch`, `delete` and `relay(method, url, …)`. Runnable examples, plus the
+whole flow with plain **curl**: [`examples/`](examples) (`curl.sh`, `node.mjs`, `python.py`, `php.php`, `dart.dart`).
 
 ### The answer (`GitHubRelayResponse`)
 

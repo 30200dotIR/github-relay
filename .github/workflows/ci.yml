@@ -16,7 +16,7 @@ jobs:
       - name: Python
         run: python3 -m py_compile clients/python/github_relay.py examples/python.py
       - name: JavaScript
-        run: node --check clients/javascript/github_relay.js && node --check examples/node.mjs
+        run: node --check clients/javascript/github_relay.js && node --check examples/node.mjs && bash -n examples/curl.sh
       - name: PHP
         run: php -l clients/php/GitHubRelay.php && php -l examples/php.php
       - uses: dart-lang/setup-dart@v1
