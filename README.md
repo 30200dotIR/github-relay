@@ -33,23 +33,10 @@
 ## 🔄 How it works
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    participant App as 📱 Your app
-    participant GH as 🐙 GitHub API
-    participant Run as ⚙️ Actions runner
-    participant T as 🌍 Target
-
-    App->>GH: POST /dispatches {id, method, url, headers, body}
-    GH->>Run: start workflow "relay <id>"
-    Run->>T: curl method url
-    T-->>Run: status · headers · body
-    Run->>GH: upload artifact "result"
-    loop every few seconds
-        App->>GH: run "relay <id>" finished?
-    end
-    App->>GH: download "result", then delete it
-    GH-->>App: GitHubRelayResponse
+flowchart LR
+    A([📱 Your app]) -->|request| G[🐙 GitHub Actions]
+    G -->|curl| T([🌍 Target])
+    T -.->|answer| G -.->|answer| A
 ```
 
 > [!NOTE]
@@ -174,14 +161,7 @@ Every client has `get` · `post` · `put` · `patch` · `delete` and `relay(meth
 
 ```mermaid
 flowchart LR
-    A[Request] -->|read from the event file| B(Runner)
-    B -->|nothing printed| L[(Public log)]
-    B -->|result artifact| C{Who reads it?}
-    C -->|client| D[downloads, then deletes it]
-    C -->|test page| E[AES-256-GCM with a one-time key]
-    style L fill:#fee2e2,stroke:#ef4444,color:#991b1b
-    style D fill:#dcfce7,stroke:#22c55e,color:#14532d
-    style E fill:#dcfce7,stroke:#22c55e,color:#14532d
+    R([Request]) --> N[🙈 Not in the log] --> D[🗑️ Deleted after reading]
 ```
 
 Details: [SECURITY.md](SECURITY.md).
