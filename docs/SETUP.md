@@ -37,20 +37,13 @@ You need a fine-grained PAT scoped to this repo.
 
 ## Step 3 — Configure Your Environment
 
+Set two environment variables (a `.env` file in the repository root works too; it is gitignored):
+
 ```bash
-cp .env.example .env
+export GITHUB_TOKEN=github_pat_YOUR_TOKEN_HERE
+export GITHUB_OWNER=your-github-username
+# optional: GITHUB_REPO=github-relay  RELAY_POLL_INTERVAL=4  RELAY_MAX_WAIT=120
 ```
-
-Edit `.env`:
-```
-GITHUB_TOKEN=github_pat_YOUR_TOKEN_HERE
-GITHUB_OWNER=your-github-username
-GITHUB_REPO=github-relay
-RELAY_POLL_INTERVAL=4
-RELAY_MAX_WAIT=120
-```
-
-The `.env` file is gitignored and will never be committed.
 
 ---
 
