@@ -1,4 +1,4 @@
-# GitHub Actions HTTP Relay
+# GitHub Relay
 
 Route any HTTP request through GitHub Actions to bypass IP restrictions — no external servers, no proxies, just GitHub.
 
@@ -11,7 +11,7 @@ Some APIs block requests from cloud providers, VPNs, or restrict to specific IP 
 ```
 Your App
    │
-   │  POST /repos/{owner}/Relay/dispatches
+   │  POST /repos/{owner}/github-relay/dispatches
    ▼
 GitHub API  ──────────────────────────────────────►  GitHub Runner
                                                           │
@@ -23,18 +23,18 @@ GitHub API  ──────────────────────�
                                                           │
    ◄──────────────────────────────────────────────────────
    │
-   │  GET /repos/{owner}/Relay/actions/runs (poll)
+   │  GET /repos/{owner}/github-relay/actions/runs (poll)
    │  GET artifact ZIP → extract result.json
    ▼
-RelayResponse { ok, status, content_type, body_b64, duration_ms }
+GitHubRelayResponse { ok, status, content_type, body_b64, duration_ms }
 ```
 
 ## Quick Start
 
 1. **Clone the repo**
    ```bash
-   git clone https://github.com/30200dotIR/Relay.git
-   cd Relay
+   git clone https://github.com/30200dotIR/github-relay.git
+   cd github-relay
    ```
 
 2. **Create a PAT** (see [PAT Setup](#pat-setup) below)
@@ -56,9 +56,9 @@ RelayResponse { ok, status, content_type, body_b64, duration_ms }
 
 1. Go to: https://github.com/settings/tokens?type=beta
 2. Click **Generate new token**
-3. Name: `Relay`
+3. Name: `github-relay`
 4. Expiration: choose your preference
-5. Repository access: **Only select repositories** → choose `Relay`
+5. Repository access: **Only select repositories** → choose `github-relay`
 6. Permissions:
    - **Actions**: Read and Write
    - **Contents**: Read and Write
@@ -74,7 +74,7 @@ from clients.github_relay import GitHubRelay
 relay = GitHubRelay(
     token="github_pat_...",
     owner="your-username",
-    repo="Relay",
+    repo="github-relay",
 )
 
 resp = relay.get("https://api.ipify.org?format=json")
@@ -105,7 +105,7 @@ import { GitHubRelay } from './clients/github_relay.js';
 const relay = new GitHubRelay({
   token: 'github_pat_...',
   owner: 'your-username',
-  repo:  'Relay',
+  repo:  'github-relay',
 });
 
 const resp = await relay.get('https://api.ipify.org?format=json');
@@ -123,7 +123,7 @@ import 'clients/github_relay.dart';
 final relay = GitHubRelay(
   token: 'github_pat_...',
   owner: 'your-username',
-  repo:  'Relay',
+  repo:  'github-relay',
 );
 
 final resp = await relay.get('https://api.ipify.org?format=json');
@@ -135,7 +135,7 @@ print(resp.text());    // {"ip":"..."}
 
 | Property       | Type    | Description                            |
 |----------------|---------|----------------------------------------|
-| `.ok`          | bool    | `true` if request succeeded            |
+| `.ok`          | bool    | `true` if the target answered 2xx      |
 | `.status`      | int     | HTTP status code (e.g. 200, 404)       |
 | `.contentType` | string  | `Content-Type` header of the response  |
 | `.durationMs`  | int     | Total request duration in milliseconds |

@@ -7,11 +7,12 @@
 ///     archive: ^3.4.0
 
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:archive/archive.dart';
 
-class RelayResponse {
+class GitHubRelayResponse {
   final bool ok;
   final int status;
   final String contentType;
@@ -19,7 +20,7 @@ class RelayResponse {
   final String? error;
   final String _bodyB64;
 
-  const RelayResponse({
+  const GitHubRelayResponse({
     required this.ok,
     required this.status,
     required this.contentType,
@@ -28,8 +29,8 @@ class RelayResponse {
     required String bodyB64,
   }) : _bodyB64 = bodyB64;
 
-  factory RelayResponse.fromJson(Map<String, dynamic> data) {
-    return RelayResponse(
+  factory GitHubRelayResponse.fromJson(Map<String, dynamic> data) {
+    return GitHubRelayResponse(
       ok:          data['ok']           as bool?   ?? false,
       status:      data['status']       as int?    ?? 0,
       contentType: data['content_type'] as String? ?? '',
@@ -49,7 +50,7 @@ class RelayResponse {
   dynamic json() => jsonDecode(text());
 
   @override
-  String toString() => 'RelayResponse(status=$status, ok=$ok, duration=${durationMs}ms)';
+  String toString() => 'GitHubRelayResponse(status=$status, ok=$ok, duration=${durationMs}ms)';
 }
 
 class GitHubRelay {
@@ -92,6 +93,9 @@ class GitHubRelay {
       case 'POST':
         resp = await http.post(uri, headers: _headers, body: body != null ? jsonEncode(body) : null);
         break;
+      case 'DELETE':
+        resp = await http.delete(uri, headers: _headers);
+        break;
       default:
         throw ArgumentError('Unsupported method: $method');
     }
@@ -104,17 +108,18 @@ class GitHubRelay {
     return jsonDecode(resp.body) as Map<String, dynamic>;
   }
 
-  Future<int> _dispatch(
+  Future<void> _dispatch(
+    String id,
     String method,
     String url, {
     String? body,
     Map<String, String> headers = const {},
     int timeout = 30,
   }) async {
-    final triggered = DateTime.now().millisecondsSinceEpoch;
     await _ghRequest('POST', '/repos/$owner/$repo/dispatches', body: {
       'event_type': 'relay',
       'client_payload': {
+        'id':      id,
         'method':  method.toUpperCase(),
         'url':     url,
         'headers': headers,
@@ -122,26 +127,23 @@ class GitHubRelay {
         'timeout': timeout,
       },
     });
-    return triggered;
   }
 
-  Future<Map<String, dynamic>?> _findRun(int triggeredAfterMs) async {
-    final data = await _ghRequest('GET', '/repos/$owner/$repo/actions/runs?event=repository_dispatch&per_page=10');
+  /// The workflow names each run "relay <id>", so this finds our own run even when others run at the same time.
+  Future<Map<String, dynamic>?> _findRun(String id) async {
+    final data = await _ghRequest('GET', '/repos/$owner/$repo/actions/runs?event=repository_dispatch&per_page=30');
     for (final run in (data['workflow_runs'] as List? ?? [])) {
-      final created = run['created_at'] as String?;
-      if (created == null) continue;
-      final ts = DateTime.parse(created).millisecondsSinceEpoch;
-      if (ts >= triggeredAfterMs - 5000) return run as Map<String, dynamic>;
+      if (run['display_title'] == 'relay $id') return run as Map<String, dynamic>;
     }
     return null;
   }
 
-  Future<Map<String, dynamic>> _waitForRun(int triggeredMs) async {
+  Future<Map<String, dynamic>> _waitForRun(String id) async {
     final deadline = DateTime.now().add(maxWait);
     await Future.delayed(const Duration(seconds: 2));
 
     while (DateTime.now().isBefore(deadline)) {
-      final run = await _findRun(triggeredMs);
+      final run = await _findRun(id);
       if (run != null && run['status'] == 'completed') return run;
       await Future.delayed(pollInterval);
     }
@@ -161,6 +163,11 @@ class GitHubRelay {
         throw Exception('Failed to download artifact: ${resp.statusCode}');
       }
 
+      // Delete it at once: in a public repository anyone could download it until it expires.
+      try {
+        await _ghRequest('DELETE', '/repos/$owner/$repo/actions/artifacts/${art['id']}');
+      } catch (_) {}
+
       final archive = ZipDecoder().decodeBytes(resp.bodyBytes);
       for (final file in archive) {
         if (file.name == 'result.json') {
@@ -172,7 +179,7 @@ class GitHubRelay {
     throw Exception("Artifact 'result' not found for run $runId");
   }
 
-  Future<RelayResponse> relay(
+  Future<GitHubRelayResponse> relay(
     String method,
     String url, {
     dynamic body,
@@ -189,25 +196,27 @@ class GitHubRelay {
       bodyStr = body;
     }
 
-    final triggeredMs = await _dispatch(method, url, body: bodyStr, headers: finalHeaders, timeout: timeout);
-    final run         = await _waitForRun(triggeredMs);
+    final rnd = Random.secure();
+    final id  = List.generate(8, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    await _dispatch(id, method, url, body: bodyStr, headers: finalHeaders, timeout: timeout);
+    final run = await _waitForRun(id);
     final data        = await _downloadArtifact(run['id'] as int);
-    return RelayResponse.fromJson(data);
+    return GitHubRelayResponse.fromJson(data);
   }
 
-  Future<RelayResponse> get(String url, {Map<String, String> headers = const {}}) =>
+  Future<GitHubRelayResponse> get(String url, {Map<String, String> headers = const {}}) =>
       relay('GET', url, headers: headers);
 
-  Future<RelayResponse> post(String url, {dynamic body, Map<String, String> headers = const {}}) =>
+  Future<GitHubRelayResponse> post(String url, {dynamic body, Map<String, String> headers = const {}}) =>
       relay('POST', url, body: body, headers: headers);
 
-  Future<RelayResponse> put(String url, {dynamic body, Map<String, String> headers = const {}}) =>
+  Future<GitHubRelayResponse> put(String url, {dynamic body, Map<String, String> headers = const {}}) =>
       relay('PUT', url, body: body, headers: headers);
 
-  Future<RelayResponse> patch(String url, {dynamic body, Map<String, String> headers = const {}}) =>
+  Future<GitHubRelayResponse> patch(String url, {dynamic body, Map<String, String> headers = const {}}) =>
       relay('PATCH', url, body: body, headers: headers);
 
-  Future<RelayResponse> delete(String url, {Map<String, String> headers = const {}}) =>
+  Future<GitHubRelayResponse> delete(String url, {Map<String, String> headers = const {}}) =>
       relay('DELETE', url, headers: headers);
 }
 
@@ -228,7 +237,7 @@ void main() async {
   final relay = GitHubRelay(
     token: Platform.environment['GITHUB_TOKEN']!,
     owner: Platform.environment['GITHUB_OWNER']!,
-    repo:  Platform.environment['GITHUB_REPO'] ?? 'Relay',
+    repo:  Platform.environment['GITHUB_REPO'] ?? 'github-relay',
   );
 
   // GET request

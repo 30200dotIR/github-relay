@@ -21,7 +21,7 @@ from clients.github_relay import GitHubRelay
 
 TOKEN = os.environ.get('GITHUB_TOKEN', '')
 OWNER = os.environ.get('GITHUB_OWNER', '')
-REPO  = os.environ.get('GITHUB_REPO', 'Relay')
+REPO  = os.environ.get('GITHUB_REPO', 'github-relay')
 
 if not TOKEN or not OWNER:
     print('ERROR: Set GITHUB_TOKEN and GITHUB_OWNER in .env or environment')

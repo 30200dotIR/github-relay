@@ -17,7 +17,7 @@ require_once __DIR__ . '/../clients/GitHubRelay.php';
 
 $token = getenv('GITHUB_TOKEN') ?: '';
 $owner = getenv('GITHUB_OWNER') ?: '';
-$repo  = getenv('GITHUB_REPO')  ?: 'Relay';
+$repo  = getenv('GITHUB_REPO')  ?: 'github-relay';
 
 if (!$token || !$owner) {
     echo "ERROR: Set GITHUB_TOKEN and GITHUB_OWNER in .env or environment\n";

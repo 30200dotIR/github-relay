@@ -7,8 +7,8 @@ Step-by-step instructions to get the GitHub HTTP Relay running.
 ## Step 1 — Fork or Clone
 
 ```bash
-git clone https://github.com/30200dotIR/Relay.git
-cd Relay
+git clone https://github.com/30200dotIR/github-relay.git
+cd github-relay
 ```
 
 Or fork it on GitHub and clone your fork.
@@ -22,10 +22,10 @@ You need a fine-grained PAT scoped to this repo.
 1. Open: https://github.com/settings/tokens?type=beta
 2. Click **"Generate new token"**
 3. Fill in:
-   - **Token name**: `Relay`
+   - **Token name**: `github-relay`
    - **Expiration**: 90 days (or custom)
    - **Resource owner**: your personal account
-4. Under **Repository access**, select **"Only select repositories"** and choose `Relay`
+4. Under **Repository access**, select **"Only select repositories"** and choose `github-relay`
 5. Under **Permissions**, set:
    - `Actions` → **Read and Write**
    - `Contents` → **Read and Write**
@@ -45,7 +45,7 @@ Edit `.env`:
 ```
 GITHUB_TOKEN=github_pat_YOUR_TOKEN_HERE
 GITHUB_OWNER=your-github-username
-GITHUB_REPO=Relay
+GITHUB_REPO=github-relay
 RELAY_POLL_INTERVAL=4
 RELAY_MAX_WAIT=120
 ```
@@ -111,7 +111,7 @@ Then import and use:
 ```python
 # Python
 from github_relay import GitHubRelay
-relay = GitHubRelay(token="...", owner="...", repo="Relay")
+relay = GitHubRelay(token="...", owner="...", repo="github-relay")
 resp = relay.get("https://restricted-api.com/endpoint")
 data = resp.json()
 ```
@@ -126,10 +126,10 @@ Load your token from environment variables or a secrets manager — never hardco
 - Your PAT doesn't have Actions write permission. Re-create it with `Actions: Read and Write`.
 
 **Timeout after 120s**
-- The runner took too long to spin up or the request timed out. Increase `RELAY_MAX_WAIT` or check the Actions tab for errors: https://github.com/30200dotIR/Relay/actions
+- The runner took too long to spin up or the request timed out. Increase `RELAY_MAX_WAIT` or check the Actions tab for errors: https://github.com/30200dotIR/github-relay/actions
 
 **Artifact not found**
-- The workflow may have failed. Check the run logs at https://github.com/30200dotIR/Relay/actions
+- The workflow may have failed. Check the run logs at https://github.com/30200dotIR/github-relay/actions
 
 **403 on dispatch**
 - Your PAT may be expired or scoped to the wrong repo. Regenerate it.

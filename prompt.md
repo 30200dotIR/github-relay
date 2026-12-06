@@ -87,28 +87,28 @@ Create a `clients/` folder. For each language below, create a fully working clie
 - No third-party dependencies — stdlib only (`urllib`, `zipfile`, `base64`, `json`)
 - Class: `GitHubRelay(token, owner, repo, poll_interval=4, max_wait=120)`
 - Methods: `get(url, headers)`, `post(url, body, headers)`, `put(url, body, headers)`, `patch(url, body, headers)`, `delete(url, headers)`, `relay(method, url, body, headers, timeout)`
-- Response class `RelayResponse`: `.ok`, `.status`, `.content_type`, `.duration_ms`, `.text()`, `.json()`, `.bytes()`
+- Response class `GitHubRelayResponse`: `.ok`, `.status`, `.content_type`, `.duration_ms`, `.text()`, `.json()`, `.bytes()`
 - Auto JSON-encode dict bodies, auto set Content-Type: application/json
-- Trigger → sleep 2s → poll runs API → find run created after trigger time → wait for completed → download artifact zip → extract result.json → return RelayResponse
+- Trigger → sleep 2s → poll runs API → find run created after trigger time → wait for completed → download artifact zip → extract result.json → return GitHubRelayResponse
 
 ### clients/GitHubRelay.php (PHP)
 - No composer dependencies — pure PHP with curl and ZipArchive
 - Class: `GitHubRelay(string $token, string $owner, string $repo, int $pollInterval=4, int $maxWait=120)`
 - Methods: `get`, `post`, `put`, `patch`, `delete`, `relay`
-- Response class `RelayResponse`: `$ok`, `$status`, `$contentType`, `$durationMs`, `text()`, `json()`, `bytes()`
+- Response class `GitHubRelayResponse`: `$ok`, `$status`, `$contentType`, `$durationMs`, `text()`, `json()`, `bytes()`
 - Auto JSON-encode array/object bodies
 
 ### clients/github_relay.dart (Dart/Flutter)
 - Dependencies: `http: ^1.2.0`, `archive: ^3.4.0`
 - Class: `GitHubRelay({required token, required owner, required repo, pollInterval, maxWait})`
 - Methods: `get`, `post`, `put`, `patch`, `delete`, `relay`
-- Response class `RelayResponse`: `.ok`, `.status`, `.contentType`, `.durationMs`, `.text()`, `.json()`, `.bytes()`
+- Response class `GitHubRelayResponse`: `.ok`, `.status`, `.contentType`, `.durationMs`, `.text()`, `.json()`, `.bytes()`
 
 ### clients/github_relay.js (JavaScript)
 - Zero dependencies — works in Node 18+, browser, React Native
 - Class: `GitHubRelay({token, owner, repo, pollInterval=4000, maxWait=120000})`
 - Methods: `fetch(url, options)` (drop-in for global fetch), `get`, `post`, `put`, `patch`, `delete`
-- Response class `RelayResponse`: `.ok`, `.status`, `.contentType`, `.durationMs`, `.text()`, `.json()`, `.bytes()`
+- Response class `GitHubRelayResponse`: `.ok`, `.status`, `.contentType`, `.durationMs`, `.text()`, `.json()`, `.bytes()`
 - Unzip artifact using native `DecompressionStream` (no libraries)
 - CommonJS export + ESM export
 
@@ -125,7 +125,7 @@ Create `.env.example`:
 ```
 GITHUB_TOKEN=github_pat_xxxx
 GITHUB_OWNER=your-username
-GITHUB_REPO=Relay
+GITHUB_REPO=github-relay
 RELAY_POLL_INTERVAL=4
 RELAY_MAX_WAIT=120
 ```

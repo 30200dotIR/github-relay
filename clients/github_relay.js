@@ -4,7 +4,7 @@
  * Routes HTTP requests through GitHub Actions to bypass IP restrictions.
  */
 
-class RelayResponse {
+class GitHubRelayResponse {
   constructor(data) {
     this.ok          = data.ok           ?? false;
     this.status      = data.status       ?? 0;
@@ -31,7 +31,7 @@ class RelayResponse {
   }
 
   toString() {
-    return `RelayResponse { status: ${this.status}, ok: ${this.ok}, duration: ${this.durationMs}ms }`;
+    return `GitHubRelayResponse { status: ${this.status}, ok: ${this.ok}, duration: ${this.durationMs}ms }`;
   }
 }
 
@@ -64,39 +64,27 @@ class GitHubRelay {
     if (!resp.ok) {
       throw new Error(`GitHub API ${method} ${path} failed: ${resp.status} ${text}`);
     }
-    return text ? JSON.parse(text) : {};
+    return text ? JSON.parse(text) : {};  // DELETE and dispatch answer with an empty body
   }
 
-  async _dispatch(method, url, body, headers, timeout) {
-    const triggered = Date.now();
+  async _dispatch(id, method, url, body, headers, timeout) {
     await this._ghRequest('POST', `/repos/${this.owner}/${this.repo}/dispatches`, {
       event_type: 'relay',
-      client_payload: {
-        method:  method.toUpperCase(),
-        url,
-        headers: headers ?? {},
-        body:    body    ?? '',
-        timeout: timeout ?? 30,
-      },
+      client_payload: { id, method: method.toUpperCase(), url, headers: headers ?? {}, body: body ?? '', timeout: timeout ?? 30 },
     });
-    return triggered;
   }
 
-  async _findRun(triggeredAfterMs) {
-    const data = await this._ghRequest('GET', `/repos/${this.owner}/${this.repo}/actions/runs?event=repository_dispatch&per_page=10`);
-    for (const run of (data.workflow_runs ?? [])) {
-      const ts = new Date(run.created_at).getTime();
-      if (ts >= triggeredAfterMs - 5000) return run;
-    }
-    return null;
+  // The workflow names each run "relay <id>", so this finds our own run even when others run at the same time.
+  async _findRun(id) {
+    const data = await this._ghRequest('GET', `/repos/${this.owner}/${this.repo}/actions/runs?event=repository_dispatch&per_page=30`);
+    return (data.workflow_runs ?? []).find((run) => run.display_title === `relay ${id}`) ?? null;
   }
 
-  async _waitForRun(triggeredMs) {
+  async _waitForRun(id) {
     const deadline = Date.now() + this.maxWait;
     await new Promise(r => setTimeout(r, 2000));
-
     while (Date.now() < deadline) {
-      const run = await this._findRun(triggeredMs);
+      const run = await this._findRun(id);
       if (run?.status === 'completed') return run;
       await new Promise(r => setTimeout(r, this.pollInterval));
     }
@@ -105,66 +93,44 @@ class GitHubRelay {
 
   async _downloadArtifact(runId) {
     const artifacts = await this._ghRequest('GET', `/repos/${this.owner}/${this.repo}/actions/runs/${runId}/artifacts`);
-
     for (const art of (artifacts.artifacts ?? [])) {
       if (art.name !== 'result') continue;
-
       const resp = await globalThis.fetch(art.archive_download_url, { headers: this._headers() });
       if (!resp.ok) throw new Error(`Failed to download artifact: ${resp.status}`);
-
       const zipBytes = new Uint8Array(await resp.arrayBuffer());
-      const jsonStr  = await this._extractFromZip(zipBytes, 'result.json');
-      return JSON.parse(jsonStr);
+      // Delete it at once: in a public repository anyone could download it until it expires.
+      await this._ghRequest('DELETE', `/repos/${this.owner}/${this.repo}/actions/artifacts/${art.id}`).catch(() => {});
+      return JSON.parse(await this._extractFromZip(zipBytes, 'result.json'));
     }
     throw new Error(`Artifact 'result' not found for run ${runId}`);
   }
 
+  // Reads one file from a ZIP through its central directory (the sizes in the local headers can be 0), and inflates it
+  // with the built-in DecompressionStream. ZIP data is raw deflate: nothing to strip.
   async _extractFromZip(bytes, filename) {
-    // Use native DecompressionStream — no libraries needed
-    const view     = new DataView(bytes.buffer);
-    const textDec  = new TextDecoder();
-
-    // Walk the ZIP local file headers (sig = 0x04034b50)
-    let offset = 0;
-    while (offset < bytes.length - 4) {
-      const sig = view.getUint32(offset, true);
-      if (sig !== 0x04034b50) { offset++; continue; }
-
-      const fnLen    = view.getUint16(offset + 26, true);
-      const extraLen = view.getUint16(offset + 28, true);
-      const fn       = textDec.decode(bytes.slice(offset + 30, offset + 30 + fnLen));
-      const dataOff  = offset + 30 + fnLen + extraLen;
-      const compSize = view.getUint32(offset + 18, true);
-      const method   = view.getUint16(offset + 8, true);
-
-      if (fn === filename) {
-        const compressed = bytes.slice(dataOff, dataOff + compSize);
-        if (method === 0) {
-          return textDec.decode(compressed);
-        }
-        // method 8 = deflate — strip 2-byte zlib header then decompress
-        const raw    = compressed.slice(2);
-        const ds     = new DecompressionStream('deflate-raw');
-        const writer = ds.writable.getWriter();
-        const reader = ds.readable.getReader();
-        writer.write(raw);
-        writer.close();
-
-        const chunks = [];
-        let done = false;
-        while (!done) {
-          const { value, done: d } = await reader.read();
-          if (value) chunks.push(value);
-          done = d;
-        }
-        const total  = chunks.reduce((s, c) => s + c.length, 0);
-        const result = new Uint8Array(total);
-        let pos = 0;
-        for (const c of chunks) { result.set(c, pos); pos += c.length; }
-        return textDec.decode(result);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const dec  = new TextDecoder();
+    let eocd = -1;
+    for (let i = bytes.length - 22; i >= 0; i--) { if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+    if (eocd < 0) throw new Error('Not a ZIP file');
+    let p = view.getUint32(eocd + 16, true);
+    const count = view.getUint16(eocd + 10, true);
+    for (let n = 0; n < count; n++) {
+      const method   = view.getUint16(p + 10, true);
+      const compSize = view.getUint32(p + 20, true);
+      const nameLen  = view.getUint16(p + 28, true);
+      const extraLen = view.getUint16(p + 30, true);
+      const commLen  = view.getUint16(p + 32, true);
+      const local    = view.getUint32(p + 42, true);
+      const name     = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+      if (name === filename) {
+        const dataOff = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+        const data = bytes.slice(dataOff, dataOff + compSize);
+        if (method === 0) return dec.decode(data);
+        const out = new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')));
+        return dec.decode(new Uint8Array(await out.arrayBuffer()));
       }
-
-      offset = dataOff + compSize;
+      p += 46 + nameLen + extraLen + commLen;
     }
     throw new Error(`${filename} not found in ZIP`);
   }
@@ -178,10 +144,11 @@ class GitHubRelay {
       finalHeaders = { 'Content-Type': 'application/json', ...finalHeaders };
     }
 
-    const triggeredMs = await this._dispatch(method, url, finalBody, finalHeaders, timeout);
-    const run         = await this._waitForRun(triggeredMs);
+    const id  = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+    await this._dispatch(id, method, url, finalBody, finalHeaders, timeout);
+    const run = await this._waitForRun(id);
     const data        = await this._downloadArtifact(run.id);
-    return new RelayResponse(data);
+    return new GitHubRelayResponse(data);
   }
 
   /** Drop-in for global fetch — same signature */
@@ -198,11 +165,11 @@ class GitHubRelay {
 
 // CommonJS + ESM dual export
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { GitHubRelay, RelayResponse };
+  module.exports = { GitHubRelay, GitHubRelayResponse };
 }
 if (typeof globalThis !== 'undefined') {
   globalThis.GitHubRelay   = GitHubRelay;
-  globalThis.RelayResponse = RelayResponse;
+  globalThis.GitHubRelayResponse = GitHubRelayResponse;
 }
 
 /*
@@ -215,7 +182,7 @@ import { GitHubRelay } from './clients/github_relay.js';
 const relay = new GitHubRelay({
   token: process.env.GITHUB_TOKEN,
   owner: process.env.GITHUB_OWNER,
-  repo:  process.env.GITHUB_REPO ?? 'Relay',
+  repo:  process.env.GITHUB_REPO ?? 'github-relay',
 });
 
 // GET request
@@ -231,6 +198,6 @@ const r = await relay.fetch('https://api.ipify.org?format=json');
 console.log(r.text());
 
 // React Native example
-const rn = new GitHubRelay({ token: 'ghp_...', owner: 'me', repo: 'Relay' });
+const rn = new GitHubRelay({ token: 'ghp_...', owner: 'me', repo: 'github-relay' });
 const data = await rn.get('https://api.example.com/restricted-endpoint');
 */

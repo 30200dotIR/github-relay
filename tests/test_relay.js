@@ -23,7 +23,7 @@ const { GitHubRelay } = await import('../clients/github_relay.js');
 
 const token = process.env.GITHUB_TOKEN ?? '';
 const owner = process.env.GITHUB_OWNER ?? '';
-const repo  = process.env.GITHUB_REPO  ?? 'Relay';
+const repo  = process.env.GITHUB_REPO  ?? 'github-relay';
 
 if (!token || !owner) {
   console.error('ERROR: Set GITHUB_TOKEN and GITHUB_OWNER in .env or environment');

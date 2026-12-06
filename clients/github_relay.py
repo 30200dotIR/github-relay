@@ -8,11 +8,13 @@ import base64
 import time
 import zipfile
 import io
+import os
+import datetime
 from urllib import request, error
 from urllib.request import Request
 
 
-class RelayResponse:
+class GitHubRelayResponse:
     def __init__(self, data: dict):
         self.ok: bool = data.get("ok", False)
         self.status: int = data.get("status") or 0
@@ -31,7 +33,7 @@ class RelayResponse:
         return json.loads(self.text())
 
     def __repr__(self):
-        return f"<RelayResponse status={self.status} ok={self.ok} duration={self.duration_ms}ms>"
+        return f"<GitHubRelayResponse status={self.status} ok={self.ok} duration={self.duration_ms}ms>"
 
 
 class GitHubRelay:
@@ -60,14 +62,16 @@ class GitHubRelay:
         req = Request(url, data=data, headers=self._headers(), method=method)
         try:
             with request.urlopen(req) as resp:
-                return json.loads(resp.read())
+                raw = resp.read()
+                return json.loads(raw) if raw else {}
         except error.HTTPError as e:
             raise RuntimeError(f"GitHub API {method} {path} failed: {e.status} {e.read().decode()}") from e
 
-    def _dispatch(self, method: str, url: str, body=None, headers=None, timeout: int = 30) -> str:
+    def _dispatch(self, req_id: str, method: str, url: str, body=None, headers=None, timeout: int = 30) -> None:
         payload = {
             "event_type": "relay",
             "client_payload": {
+                "id": req_id,
                 "method": method.upper(),
                 "url": url,
                 "headers": headers or {},
@@ -76,33 +80,22 @@ class GitHubRelay:
             },
         }
         self._gh("POST", f"/repos/{self.owner}/{self.repo}/dispatches", payload)
-        return str(int(time.time() * 1000))
 
-    def _find_run(self, triggered_after_ms: int) -> dict | None:
-        data = self._gh("GET", f"/repos/{self.owner}/{self.repo}/actions/runs?event=repository_dispatch&per_page=10")
+    def _find_run(self, req_id: str) -> dict | None:
+        # The workflow names each run "relay <id>", so this finds our own run even when others run at the same time.
+        data = self._gh("GET", f"/repos/{self.owner}/{self.repo}/actions/runs?event=repository_dispatch&per_page=30")
         for run in data.get("workflow_runs", []):
-            created = run.get("created_at", "")
-            if not created:
-                continue
-            import datetime
-            dt = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ").replace(
-                tzinfo=datetime.timezone.utc
-            )
-            run_ms = int(dt.timestamp() * 1000)
-            if run_ms >= triggered_after_ms - 5000:
+            if run.get("display_title") == f"relay {req_id}":
                 return run
         return None
 
-    def _wait_for_run(self, triggered_ms: int) -> dict:
+    def _wait_for_run(self, req_id: str) -> dict:
         deadline = time.time() + self.max_wait
         time.sleep(2)
         while time.time() < deadline:
-            run = self._find_run(triggered_ms)
+            run = self._find_run(req_id)
             if run and run.get("status") == "completed":
                 return run
-            if run and run.get("status") in ("queued", "in_progress"):
-                time.sleep(self.poll_interval)
-                continue
             time.sleep(self.poll_interval)
         raise TimeoutError(f"Relay run did not complete within {self.max_wait}s")
 
@@ -110,41 +103,43 @@ class GitHubRelay:
         artifacts = self._gh("GET", f"/repos/{self.owner}/{self.repo}/actions/runs/{run_id}/artifacts")
         for art in artifacts.get("artifacts", []):
             if art.get("name") == "result":
-                zip_url = art["archive_download_url"]
-                req = Request(zip_url, headers=self._headers())
+                req = Request(art["archive_download_url"], headers=self._headers())
                 with request.urlopen(req) as resp:
                     zip_bytes = resp.read()
+                # Delete it at once: in a public repository anyone could download it until it expires.
+                try:
+                    self._gh("DELETE", f"/repos/{self.owner}/{self.repo}/actions/artifacts/{art['id']}")
+                except RuntimeError:
+                    pass
                 with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
                     with zf.open("result.json") as jf:
                         return json.loads(jf.read())
         raise RuntimeError("Artifact 'result' not found for run")
 
-    def relay(self, method: str, url: str, body=None, headers=None, timeout: int = 30) -> RelayResponse:
-        if isinstance(body, dict):
+    def relay(self, method: str, url: str, body=None, headers=None, timeout: int = 30) -> GitHubRelayResponse:
+        if isinstance(body, (dict, list)):
             body = json.dumps(body)
-            if headers is None:
-                headers = {}
+            headers = dict(headers or {})
             headers.setdefault("Content-Type", "application/json")
 
-        triggered_ms = int(time.time() * 1000)
-        self._dispatch(method, url, body, headers, timeout)
-        run = self._wait_for_run(triggered_ms)
-        data = self._download_artifact(run["id"])
-        return RelayResponse(data)
+        req_id = os.urandom(8).hex()
+        self._dispatch(req_id, method, url, body, headers, timeout)
+        run = self._wait_for_run(req_id)
+        return GitHubRelayResponse(self._download_artifact(run["id"]))
 
-    def get(self, url: str, headers=None) -> RelayResponse:
+    def get(self, url: str, headers=None) -> GitHubRelayResponse:
         return self.relay("GET", url, headers=headers)
 
-    def post(self, url: str, body=None, headers=None) -> RelayResponse:
+    def post(self, url: str, body=None, headers=None) -> GitHubRelayResponse:
         return self.relay("POST", url, body=body, headers=headers)
 
-    def put(self, url: str, body=None, headers=None) -> RelayResponse:
+    def put(self, url: str, body=None, headers=None) -> GitHubRelayResponse:
         return self.relay("PUT", url, body=body, headers=headers)
 
-    def patch(self, url: str, body=None, headers=None) -> RelayResponse:
+    def patch(self, url: str, body=None, headers=None) -> GitHubRelayResponse:
         return self.relay("PATCH", url, body=body, headers=headers)
 
-    def delete(self, url: str, headers=None) -> RelayResponse:
+    def delete(self, url: str, headers=None) -> GitHubRelayResponse:
         return self.relay("DELETE", url, headers=headers)
 
 
@@ -158,7 +153,7 @@ from clients.github_relay import GitHubRelay
 relay = GitHubRelay(
     token=os.environ["GITHUB_TOKEN"],
     owner=os.environ["GITHUB_OWNER"],
-    repo=os.environ.get("GITHUB_REPO", "Relay"),
+    repo=os.environ.get("GITHUB_REPO", "github-relay"),
 )
 
 # GET request

@@ -21,7 +21,7 @@ Future<void> main() async {
   final env   = Platform.environment;
   final token = env['GITHUB_TOKEN'] ?? '';
   final owner = env['GITHUB_OWNER'] ?? '';
-  final repo  = env['GITHUB_REPO']  ?? 'Relay';
+  final repo  = env['GITHUB_REPO']  ?? 'github-relay';
 
   if (token.isEmpty || owner.isEmpty) {
     stderr.writeln('ERROR: Set GITHUB_TOKEN and GITHUB_OWNER in environment');
