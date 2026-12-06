@@ -1,5 +1,5 @@
 """
-Run: python tests/test_relay.py
+Run: python examples/python.py
 Expected: prints GitHub runner's IP (not your local IP), status 200
 """
 
@@ -16,8 +16,8 @@ if os.path.exists(env_path):
                 k, v = line.split('=', 1)
                 os.environ.setdefault(k.strip(), v.strip())
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from clients.github_relay import GitHubRelay
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'clients', 'python'))
+from github_relay import GitHubRelay
 
 TOKEN = os.environ.get('GITHUB_TOKEN', '')
 OWNER = os.environ.get('GITHUB_OWNER', '')

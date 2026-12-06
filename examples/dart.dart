@@ -1,11 +1,12 @@
-// Run: dart tests/test_relay.dart
+// Run: cd clients/dart && dart pub get && cd ../.. && dart examples/dart.dart
 // Expected: prints GitHub runner's IP (not your local IP), status 200
 
 import 'dart:io';
-import '../clients/github_relay.dart';
+import '../clients/dart/github_relay.dart';
 
 Future<void> main() async {
   // Load .env
+  final fromFile = <String, String>{};
   final envFile = File('${Directory.current.path}/.env');
   if (envFile.existsSync()) {
     for (final line in envFile.readAsLinesSync()) {
@@ -14,11 +15,11 @@ Future<void> main() async {
       final idx = l.indexOf('=');
       final k   = l.substring(0, idx).trim();
       final v   = l.substring(idx + 1).trim();
-      // Platform.environment is read-only, use a local map
+      fromFile[k] = v; // Platform.environment is read-only: keep them here
     }
   }
 
-  final env   = Platform.environment;
+  final env   = {...fromFile, ...Platform.environment};
   final token = env['GITHUB_TOKEN'] ?? '';
   final owner = env['GITHUB_OWNER'] ?? '';
   final repo  = env['GITHUB_REPO']  ?? 'github-relay';

@@ -1,3 +1,5 @@
+> The prompt this project was first generated from, kept for reference. The current code differs; see the README.
+
 # GitHub Relay — Claude Code Setup Prompt
 
 > Paste everything below this line into Claude Code

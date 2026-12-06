@@ -177,7 +177,7 @@ USAGE EXAMPLE:
 ==============
 
 // Node.js / ESM
-import { GitHubRelay } from './clients/github_relay.js';
+const { GitHubRelay } = require('./clients/javascript/github_relay.js');
 
 const relay = new GitHubRelay({
   token: process.env.GITHUB_TOKEN,

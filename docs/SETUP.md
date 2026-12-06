@@ -1,4 +1,4 @@
-# Relay Setup Guide
+# GitHub Relay — setup
 
 Step-by-step instructions to get the GitHub HTTP Relay running.
 
@@ -60,22 +60,22 @@ Make sure the workflow is enabled on GitHub (it is by default after first push).
 
 **Python:**
 ```bash
-python tests/test_relay.py
+python examples/python.py
 ```
 
 **PHP:**
 ```bash
-php tests/test_relay.php
+php examples/php.php
 ```
 
 **JavaScript:**
 ```bash
-node tests/test_relay.js
+node examples/node.mjs
 ```
 
 **Dart:**
 ```bash
-dart tests/test_relay.dart
+cd clients/dart && dart pub get && cd ../.. && dart examples/dart.dart
 ```
 
 Expected output:
@@ -101,10 +101,10 @@ Copy the relevant client file to your project:
 
 | Language   | File                        |
 |------------|-----------------------------|
-| Python     | `clients/github_relay.py`   |
-| PHP        | `clients/GitHubRelay.php`   |
-| JavaScript | `clients/github_relay.js`   |
-| Dart/Flutter | `clients/github_relay.dart` |
+| Python     | `clients/python/github_relay.py`   |
+| PHP        | `clients/php/GitHubRelay.php`   |
+| JavaScript | `clients/javascript/github_relay.js`   |
+| Dart/Flutter | `clients/dart/github_relay.dart` |
 
 Then import and use:
 

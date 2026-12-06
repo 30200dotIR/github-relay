@@ -219,7 +219,7 @@ class GitHubRelay
 USAGE EXAMPLE:
 ==============
 
-require_once 'clients/GitHubRelay.php';
+require_once 'clients/php/GitHubRelay.php';
 
 $relay = new GitHubRelay(
     token: getenv('GITHUB_TOKEN'),

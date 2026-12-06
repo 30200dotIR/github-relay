@@ -25,7 +25,15 @@
   .pill.ok { background:color-mix(in srgb, var(--ok) 18%, transparent); color:var(--ok); }
   .pill.bad { background:color-mix(in srgb, var(--bad) 18%, transparent); color:var(--bad); }
   pre { margin:12px 0 0; white-space:pre-wrap; word-break:break-word; font:12.5px/1.5 ui-monospace, Menlo, monospace; max-height:420px; overflow:auto; }
-  .steps { color:var(--soft); font-size:13px; margin-top:8px; }
+  .steps { color:var(--soft); font-size:13px; margin-top:8px; min-height:18px; }
+  .wait { display:flex; align-items:center; gap:14px; }
+  .spin { width:22px; height:22px; border-radius:50%; border:2.5px solid var(--line); border-top-color:var(--accent); animation:spin .9s linear infinite; flex:none; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .wait-text { flex:1; } .wait-text b { display:block; font-weight:600; } .wait-text span { font-size:13px; color:var(--soft); }
+  .clock { font:600 15px/1 ui-monospace, Menlo, monospace; color:var(--soft); }
+  .track { height:3px; border-radius:3px; background:var(--line); overflow:hidden; margin-top:14px; }
+  .track i { display:block; height:100%; width:0; background:var(--accent); border-radius:3px; transition:width .9s ease-out; }
+  @media (prefers-reduced-motion: reduce) { .spin { animation:none; } .track i { transition:none; } }
 </style>
 </head>
 <body>
@@ -44,7 +52,7 @@
     <div class="row">
       <div><label for="method">Method</label>
         <select id="method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option></select></div>
-      <div><label for="url">URL</label><input id="url" value="https://api.ipify.org?format=json"></div>
+      <div><label for="url">URL</label><input id="url" value="http://ip-api.com/json/?fields=status,message,continent,continentCode,country,countryCode,region,regionName,city,district,zip,lat,lon,timezone,offset,currency,isp,org,as,asname,reverse,mobile,proxy,hosting,query"></div>
     </div>
     <div class="field">
       <label for="headers">Headers (JSON, optional)</label>
@@ -56,6 +64,13 @@
     </div>
     <button id="send">Send</button>
     <div class="steps" id="steps"></div>
+  </div>
+
+  <div class="card" id="waiting" hidden>
+    <div class="wait"><div class="spin" aria-hidden="true"></div>
+      <div class="wait-text"><b id="wait-title">Sending…</b><span id="wait-sub"></span></div>
+      <div class="clock" id="clock">0s</div></div>
+    <div class="track"><i id="bar"></i></div>
   </div>
 
   <div class="card" id="result" hidden>
@@ -75,6 +90,20 @@ async function gh(method, path, body) {
   return r;
 }
 const step = (t) => { $('steps').textContent = t; };
+// The waiting card: what is happening, the seconds so far, and a line that fills towards the usual ~35 s.
+let ticker = null;
+function wait(title, sub) { $('wait-title').textContent = title; $('wait-sub').textContent = sub || ''; }
+function startWait(started) {
+  $('waiting').hidden = false; $('bar').style.width = '0';
+  ticker = setInterval(() => {
+    const s = Math.round((Date.now() - started) / 1000);
+    $('clock').textContent = s + 's';
+    $('bar').style.width = Math.min(95, (s / 35) * 100) + '%';
+    if (s >= 6 && s < 25) wait('Runner starting', 'GitHub is starting a machine for this request');
+    else if (s >= 25) wait('Almost there', 'Waiting for the answer');
+  }, 1000);
+}
+function stopWait() { clearInterval(ticker); $('bar').style.width = '100%'; setTimeout(() => { $('waiting').hidden = true; }, 250); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 $('send').onclick = async () => {
@@ -84,33 +113,39 @@ $('send').onclick = async () => {
   let headers = {};
   if ($('headers').value.trim()) { try { headers = JSON.parse($('headers').value); } catch { step('Headers must be JSON.'); return; } }
   const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
-  $('send').disabled = true; $('result').hidden = true;
+  // A one-time key: the runner encrypts the answer with it, so the public repository only ever holds ciphertext.
+  const keyBytes = crypto.getRandomValues(new Uint8Array(32));
+  const b64 = (u8) => btoa(String.fromCharCode(...u8));
+  const unb64 = (s) => Uint8Array.from(atob(s.replace(/\n/g, '')), (c) => c.charCodeAt(0));
+  $('send').disabled = true; $('result').hidden = true; step('');
   const started = Date.now();
+  wait('Sending', 'Asking GitHub to run the request'); startWait(started);
   try {
-    step('Sending to GitHub…');
     const d = await gh('POST', `/repos/${OWNER}/${REPO}/dispatches`, { event_type: 'relay', client_payload: {
-      id, deliver: 'branch', method: $('method').value, url: $('url').value.trim(), headers, body: $('body').value, timeout: 30 } });
+      id, deliver: 'branch', key: b64(keyBytes), method: $('method').value, url: $('url').value.trim(), headers, body: $('body').value, timeout: 30 } });
     if (!d.ok) throw new Error(`GitHub refused the request (${d.status}): ${await d.text()}`);
     // Wait for the answer file on the `results` branch.
     let file = null;
     while (Date.now() - started < 180000) {
-      step(`Waiting for the runner… ${Math.round((Date.now() - started) / 1000)}s`);
       await sleep(3000);
       const r = await gh('GET', `/repos/${OWNER}/${REPO}/contents/results/${id}.json?ref=results`);
       if (r.ok) { file = await r.json(); break; }
     }
     if (!file) throw new Error('No answer within 3 minutes.');
-    const res = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\n/g, '')), (c) => c.charCodeAt(0))));
+    const sealed = JSON.parse(new TextDecoder().decode(unb64(file.content)));
+    const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(sealed.iv) }, key, unb64(sealed.data));
+    const res = JSON.parse(new TextDecoder().decode(plain));
     // Delete it at once: the repository is public.
     gh('DELETE', `/repos/${OWNER}/${REPO}/contents/results/${id}.json`, { message: `done ${id}`, sha: file.sha, branch: 'results' });
-    const text = res.body_b64 ? new TextDecoder().decode(Uint8Array.from(atob(res.body_b64), (c) => c.charCodeAt(0))) : '';
+    const text = res.body_b64 ? new TextDecoder().decode(unb64(res.body_b64)) : '';
     let pretty = text; try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch {}
     $('code').textContent = res.error ? 'error' : res.status;
     $('code').className = 'pill ' + (res.ok ? 'ok' : 'bad');
     $('meta').textContent = `${res.content_type || ''} · runner ${res.duration_ms} ms · total ${Math.round((Date.now() - started) / 1000)} s`;
     $('out').textContent = res.error || pretty || '(empty body)';
-    $('result').hidden = false; step('');
-  } catch (e) { step(e.message); }
+    stopWait(); $('result').hidden = false;
+  } catch (e) { stopWait(); step(e.message); }
   $('send').disabled = false;
 };
 </script>

@@ -4,3 +4,7 @@ __pycache__/
 node_modules/
 .DS_Store
 vendor/
+.dart_tool/
+pubspec.lock
+.idea/
+.vscode/

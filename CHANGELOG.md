@@ -1,0 +1,15 @@
+# Changelog
+
+## 1.1.0 — 2026-12-07
+- Renamed to **GitHub Relay** (`github-relay`); `RelayResponse` is now `GitHubRelayResponse`.
+- Requests and answers no longer appear in the public Actions log.
+- Each request has a random id; runs are matched by it, so parallel requests never mix up answers.
+- Clients delete the result artifact right after reading it.
+- Artifact downloads no longer send the GitHub token to GitHub's file storage (Python, Dart).
+- JavaScript: reads the ZIP through its central directory; no more broken decompression.
+- Compressed (gzip) answers come back decoded; `ok` now means a 2xx answer.
+- Live test page on GitHub Pages, with answers encrypted by a one-time key.
+- New layout: `clients/<language>/`, `examples/`, `docs/`; CI syntax checks; MIT license.
+
+## 1.0.0
+- First version: workflow and clients for Python, PHP, JavaScript and Dart.

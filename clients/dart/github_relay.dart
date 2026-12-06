@@ -237,7 +237,7 @@ class TimeoutException implements Exception {
 USAGE EXAMPLE:
 ==============
 
-import 'package:your_app/clients/github_relay.dart';
+import 'package:your_app/clients/dart/github_relay.dart';
 
 void main() async {
   final relay = GitHubRelay(

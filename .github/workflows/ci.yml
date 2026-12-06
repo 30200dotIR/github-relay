@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python
+        run: python3 -m py_compile clients/python/github_relay.py examples/python.py
+      - name: JavaScript
+        run: node --check clients/javascript/github_relay.js && node --check examples/node.mjs
+      - name: PHP
+        run: php -l clients/php/GitHubRelay.php && php -l examples/php.php
+      - uses: dart-lang/setup-dart@v1
+      - name: Dart
+        run: cd clients/dart && dart pub get && dart analyze --no-fatal-warnings github_relay.dart

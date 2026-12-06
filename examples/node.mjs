@@ -1,4 +1,4 @@
-// Run: node tests/test_relay.js
+// Run: node examples/node.mjs
 // Expected: prints GitHub runner's IP (not your local IP), status 200
 
 import { readFileSync, existsSync } from 'node:fs';
@@ -19,7 +19,7 @@ if (existsSync(envPath)) {
   }
 }
 
-const { GitHubRelay } = await import('../clients/github_relay.js');
+const { GitHubRelay } = await import('../clients/javascript/github_relay.js');
 
 const token = process.env.GITHUB_TOKEN ?? '';
 const owner = process.env.GITHUB_OWNER ?? '';

@@ -161,7 +161,7 @@ USAGE EXAMPLE:
 ==============
 
 import os
-from clients.github_relay import GitHubRelay
+from github_relay import GitHubRelay  # clients/python on sys.path
 
 relay = GitHubRelay(
     token=os.environ["GITHUB_TOKEN"],

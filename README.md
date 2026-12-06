@@ -1,171 +1,121 @@
+<div align="center">
+
 # GitHub Relay
 
-Route any HTTP request through GitHub Actions to bypass IP restrictions — no external servers, no proxies, just GitHub.
+**Send HTTP requests from GitHub Actions runners — no servers, no proxies, just GitHub.**
 
-## What & Why
+[![Live demo](https://img.shields.io/badge/demo-try%20it-0a84ff)](https://30200dotir.github.io/github-relay/)
+[![CI](https://github.com/30200dotIR/github-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/30200dotIR/github-relay/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Some APIs block requests from cloud providers, VPNs, or restrict to specific IP ranges. GitHub Actions runners have their own clean IPs. This relay uses `repository_dispatch` to trigger a workflow that executes the real HTTP request from a GitHub runner, saves the result as an artifact, and lets your app download it.
+Python · JavaScript · PHP · Dart/Flutter
 
-## Architecture
+</div>
+
+---
+
+## How it works
 
 ```
-Your App
-   │
-   │  POST /repos/{owner}/github-relay/dispatches
-   ▼
-GitHub API  ──────────────────────────────────────►  GitHub Runner
-                                                          │
-                                                    curl target URL
-                                                          │
-                                                    save result.json
-                                                          │
-                                                    upload artifact
-                                                          │
-   ◄──────────────────────────────────────────────────────
-   │
-   │  GET /repos/{owner}/github-relay/actions/runs (poll)
-   │  GET artifact ZIP → extract result.json
-   ▼
-GitHubRelayResponse { ok, status, content_type, body_b64, duration_ms }
+your app ──POST /dispatches {id, method, url, …}──► GitHub
+                                                     │  runs .github/workflows/relay.yml
+                                                     │  curl <url> from the runner
+                                                     ▼
+your app ◄── answer (status, type, body) ── artifact "result"  (deleted right after reading)
 ```
 
-## Quick Start
+1. The client sends a `repository_dispatch` with a random request **id**.
+2. The workflow runs as `relay <id>`, makes the request with `curl`, and stores the answer as an artifact.
+3. The client finds its run by that id, downloads the answer, and deletes the artifact.
 
-1. **Clone the repo**
-   ```bash
-   git clone https://github.com/30200dotIR/github-relay.git
-   cd github-relay
-   ```
+A request takes about **20–40 seconds** (runner start-up). Use it where reaching the target matters more than speed.
 
-2. **Create a PAT** (see [PAT Setup](#pat-setup) below)
+## Try it
 
-3. **Configure your environment**
-   ```bash
-   cp .env.example .env
-   # Edit .env with your token and username
-   ```
+Open the **[live test page](https://30200dotir.github.io/github-relay/)**, paste a token (kept only in your browser) and send a request.
 
-4. **Run a test**
-   ```bash
-   python tests/test_relay.py
-   ```
+## Quick start
 
-5. **Integrate** — copy the client for your language from `clients/`
+```bash
+git clone https://github.com/30200dotIR/github-relay.git
+cd github-relay
+cp .env.example .env          # add your token and username
+python examples/python.py     # prints the runner's IP
+```
 
-## PAT Setup
+Token: a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for this repository with
+**Actions: Read and write** and **Contents: Read and write**. Full steps: [docs/SETUP.md](docs/SETUP.md).
 
-1. Go to: https://github.com/settings/tokens?type=beta
-2. Click **Generate new token**
-3. Name: `github-relay`
-4. Expiration: choose your preference
-5. Repository access: **Only select repositories** → choose `github-relay`
-6. Permissions:
-   - **Actions**: Read and Write
-   - **Contents**: Read and Write
-   - **Metadata**: Read (auto-selected)
-7. Click **Generate token** and copy it to your `.env`
+## Clients
 
-## Usage Examples
+| Language | File | Needs |
+|---|---|---|
+| Python 3.10+ | [`clients/python/github_relay.py`](clients/python/github_relay.py) | standard library |
+| JavaScript (Node 18+, browsers, React Native) | [`clients/javascript/github_relay.js`](clients/javascript/github_relay.js) | nothing |
+| PHP 8.1+ | [`clients/php/GitHubRelay.php`](clients/php/GitHubRelay.php) | `curl`, `zip` extensions |
+| Dart / Flutter | [`clients/dart/github_relay.dart`](clients/dart/github_relay.dart) | `http`, `archive` ([pubspec](clients/dart/pubspec.yaml)) |
 
-### Python
 ```python
-from clients.github_relay import GitHubRelay
+from github_relay import GitHubRelay
 
-relay = GitHubRelay(
-    token="github_pat_...",
-    owner="your-username",
-    repo="github-relay",
-)
-
+relay = GitHubRelay(token="github_pat_…", owner="you", repo="github-relay")
 resp = relay.get("https://api.ipify.org?format=json")
-print(resp.status, resp.json())   # 200  {"ip": "..."}
-
-resp = relay.post("https://httpbin.org/post", body={"key": "value"})
-print(resp.json())
+print(resp.status, resp.json())          # 200 {'ip': '…'}
+relay.post("https://httpbin.org/post", body={"hello": "world"})
 ```
 
-### PHP
-```php
-require_once 'clients/GitHubRelay.php';
-
-$relay = new GitHubRelay('github_pat_...', 'your-username', 'Relay');
-
-$resp = $relay->get('https://api.ipify.org?format=json');
-echo $resp->status;   // 200
-echo $resp->text();   // {"ip":"..."}
-
-$resp = $relay->post('https://httpbin.org/post', ['key' => 'value']);
-print_r($resp->json());
-```
-
-### JavaScript (Node / Browser / React Native)
 ```js
-import { GitHubRelay } from './clients/github_relay.js';
-
-const relay = new GitHubRelay({
-  token: 'github_pat_...',
-  owner: 'your-username',
-  repo:  'github-relay',
-});
-
+const { GitHubRelay } = require('./clients/javascript/github_relay.js');
+const relay = new GitHubRelay({ token: 'github_pat_…', owner: 'you', repo: 'github-relay' });
 const resp = await relay.get('https://api.ipify.org?format=json');
-console.log(resp.status, resp.json());
-
-// Drop-in fetch replacement
-const r = await relay.fetch('https://restricted-api.com/data');
-console.log(r.json());
 ```
 
-### Dart / Flutter
+```php
+require 'clients/php/GitHubRelay.php';
+$relay = new GitHubRelay('github_pat_…', 'you', 'github-relay');
+echo $relay->get('https://api.ipify.org?format=json')->text();
+```
+
 ```dart
-import 'clients/github_relay.dart';
-
-final relay = GitHubRelay(
-  token: 'github_pat_...',
-  owner: 'your-username',
-  repo:  'github-relay',
-);
-
+final relay = GitHubRelay(token: 'github_pat_…', owner: 'you', repo: 'github-relay');
 final resp = await relay.get('https://api.ipify.org?format=json');
-print(resp.status);    // 200
-print(resp.text());    // {"ip":"..."}
 ```
 
-## Response Object API
+Every client has `get`, `post`, `put`, `patch`, `delete` and `relay(method, url, …)`. Runnable examples: [`examples/`](examples).
 
-| Property       | Type    | Description                            |
-|----------------|---------|----------------------------------------|
-| `.ok`          | bool    | `true` if the target answered 2xx      |
-| `.status`      | int     | HTTP status code (e.g. 200, 404)       |
-| `.contentType` | string  | `Content-Type` header of the response  |
-| `.durationMs`  | int     | Total request duration in milliseconds |
-| `.error`       | string? | Error message if `ok` is false         |
-| `.text()`      | string  | Response body as UTF-8 string          |
-| `.json()`      | any     | Response body parsed as JSON           |
-| `.bytes()`     | bytes   | Response body as raw bytes             |
+### The answer (`GitHubRelayResponse`)
 
-## Latency Breakdown
+| Field | Meaning |
+|---|---|
+| `ok` | the target answered with a 2xx status |
+| `status` | the HTTP status (0 when the request failed) |
+| `content_type` / `contentType` | the answer's `Content-Type` |
+| `duration_ms` / `durationMs` | time on the runner |
+| `error` | why it failed (no answer at all), else null |
+| `text()`, `json()`, `bytes()` | the body |
 
-| Phase                     | Time         |
-|---------------------------|--------------|
-| GitHub runner spin-up     | ~25–45s      |
-| HTTP request execution    | target-dependent |
-| Artifact upload + polling | ~5–10s       |
-| **Total**                 | **~30–60s**  |
+## Repository layout
 
-This relay is designed for **non-latency-sensitive** requests where bypassing IP restrictions matters more than speed.
+```
+.github/workflows/relay.yml   the relay itself
+.github/workflows/ci.yml      syntax checks for every client
+clients/<language>/           one file per client
+examples/                     one runnable example per language
+docs/                         the live test page (GitHub Pages) and the setup guide
+```
 
-## GitHub Free Tier Limits
+## Limits
 
-- 2,000 Actions minutes/month on free accounts
-- Each relay call uses ~1 minute of runner time
-- ~2,000 relay calls/month on the free tier
-- Private repos: Actions minutes count against your quota
+- Public repositories run Actions for free; private ones use the 2,000 free minutes a month. Each request is one run.
+- Each request has a 5-minute limit on the runner; very large answers are slow.
+- GitHub allows Actions for building, testing and shipping software. Using it as a general-purpose proxy can get an
+  account restricted — keep it to testing and light use.
 
-## Security Notes
+## Security
 
-- **Never expose your PAT** in client-side code or public repos
-- Use a **private repository** for the Relay repo
-- Scope your PAT to the `Relay` repo only — minimum required permissions
-- Rotate your PAT regularly
-- The relay executes arbitrary HTTP requests from GitHub's IP space — only share access with trusted parties
+See [SECURITY.md](SECURITY.md). In short: requests and answers never appear in the public log; answers are deleted
+right after they are read; the test page's answers are encrypted with a one-time key.
+
+## License
+
+[MIT](LICENSE)

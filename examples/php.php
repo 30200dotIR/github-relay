@@ -1,5 +1,5 @@
 <?php
-// Run: php tests/test_relay.php
+// Run: php examples/php.php
 // Expected: prints GitHub runner's IP (not your local IP), status 200
 
 $envFile = __DIR__ . '/../.env';
@@ -13,7 +13,7 @@ if (file_exists($envFile)) {
     }
 }
 
-require_once __DIR__ . '/../clients/GitHubRelay.php';
+require_once __DIR__ . '/../clients/php/GitHubRelay.php';
 
 $token = getenv('GITHUB_TOKEN') ?: '';
 $owner = getenv('GITHUB_OWNER') ?: '';

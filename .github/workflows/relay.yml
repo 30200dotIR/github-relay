@@ -7,13 +7,14 @@ on:
   repository_dispatch:
     types: [relay]
 
-permissions:
-  contents: write # only to hand the answer to the test page (the `results` branch)
+permissions: {}
 
 jobs:
   relay:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write # only for the test page's encrypted answer on the `results` branch
 
     steps:
       # The request is read straight from the event file, not from step `env:` (GitHub prints `env:` in the public log),
@@ -90,16 +91,30 @@ jobs:
           retention-days: 1
 
       # The test page (docs/index.html) can't download artifacts from a browser, so for its requests (`deliver:
-      # "branch"`) the answer is also written to the `results` branch as results/<id>.json. The page reads it through the
-      # API and deletes it. Retried, as several runs may write at the same time.
-      - name: Hand the answer to the test page
+      # "branch"`) the answer is written to the `results` branch as results/<id>.json — encrypted (AES-256-GCM) with the
+      # one-time key the page sent, so the public repository and its history only ever hold ciphertext. The key is read
+      # from the event file, never from `env:`. The page reads the file and deletes it.
+      - name: Hand the encrypted answer to the test page
         if: always() && github.event.client_payload.deliver == 'branch'
         env:
           GH_TOKEN: ${{ github.token }}
           REQ_ID: ${{ github.event.client_payload.id }}
         run: |
           [[ "$REQ_ID" =~ ^[0-9a-f]{8,64}$ ]] || exit 0
-          content=$(base64 -w0 /tmp/relay-result/result.json)
+          python3 -c "import cryptography" 2>/dev/null || pip install --quiet --break-system-packages cryptography
+          python3 << 'PYEOF' || exit 0
+          import base64, json, os
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          payload = json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('client_payload') or {}
+          key = base64.b64decode(payload.get('key') or '')
+          if len(key) != 32:
+              raise SystemExit(1)  # no key, no answer on the branch: never write plain text
+          iv = os.urandom(12)
+          data = AESGCM(key).encrypt(iv, open('/tmp/relay-result/result.json', 'rb').read(), None)
+          json.dump({'v': 1, 'iv': base64.b64encode(iv).decode(), 'data': base64.b64encode(data).decode()},
+                    open('/tmp/relay-result/sealed.json', 'w'))
+          PYEOF
+          content=$(base64 -w0 /tmp/relay-result/sealed.json)
           for i in 1 2 3 4 5; do
             gh api -X PUT "repos/${{ github.repository }}/contents/results/$REQ_ID.json" \
               -f message="result $REQ_ID" -f branch=results -f content="$content" >/dev/null && exit 0
