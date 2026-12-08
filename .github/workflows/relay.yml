@@ -44,7 +44,12 @@ jobs:
                                                           base64.b64decode(sealed.get('data') or ''), None))
               except Exception:
                   opened = {'url': '', 'error': 'sealed request could not be opened (RELAY_KEY)'}
-              payload = dict(payload, **opened)
+              # Bound to this run and short-lived: a sealed request copied into another dispatch (other id) or sent
+              # again later is refused. Its answer key is the only one used (an outer `key` is ignored).
+              if not opened.get('error') and (str(opened.get('id') or '') != req_id or int(opened.get('exp') or 0) < time.time()):
+                  opened = {'url': '', 'error': 'sealed request is for another run or has expired'}
+              payload = {k: v for k, v in payload.items() if k not in ('key', 'url', 'headers', 'body', 'body_b64', 'requests')}
+              payload.update(opened)
           # The answer key, for the step that seals the answer (it may have come inside the sealed request).
           if payload.get('key'):
               with open('/tmp/relay-result/key', 'w') as f:
@@ -159,7 +164,11 @@ jobs:
           import base64, json, os
           from cryptography.hazmat.primitives.ciphers.aead import AESGCM
           payload = json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('client_payload') or {}
-          key_text = payload.get('key') or (open('/tmp/relay-result/key').read() if os.path.exists('/tmp/relay-result/key') else '')
+          # A sealed request's answer key came inside it (step above wrote it); never the outer, plain one.
+          if isinstance(payload.get('sealed'), dict):
+              key_text = open('/tmp/relay-result/key').read() if os.path.exists('/tmp/relay-result/key') else ''
+          else:
+              key_text = payload.get('key') or ''
           key = base64.b64decode(key_text or '')
           if len(key) != 32:
               raise SystemExit(1)  # no key, no answer on the branch: never write plain text

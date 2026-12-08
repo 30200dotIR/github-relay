@@ -124,8 +124,9 @@ relay.relay("GET", url, timeout=90)
 
 > [!TIP]
 > **Sealed request.** Send `{"id", "deliver": "branch", "sealed": {"iv", "data"}}` instead of the fields above:
-> `data` is the request (with its answer `key`) as JSON, encrypted with AES-256-GCM using the repository secret
-> `RELAY_KEY` (12-byte `iv`, tag appended). The address, headers and body then never appear in the event payload.
+> `data` is the request (with its answer `key`, the same `id`, and `exp` — a Unix time it expires at) as JSON,
+> encrypted with AES-256-GCM using the repository secret `RELAY_KEY` (12-byte `iv`, tag appended). The address,
+> headers and body then never appear in the event payload; a copied or late sealed request is refused.
 > Set it once: `gh secret set RELAY_KEY` with a random 32-byte key, base64.
 
 ## 🧰 Clients
