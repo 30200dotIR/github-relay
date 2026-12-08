@@ -119,7 +119,14 @@ relay.relay("GET", url, timeout=90)
 | `url` | `"https://api.example.com/v1"` | `http://` or `https://` only |
 | `headers` | `{"Authorization": "Bearer …"}` | sent as they are (line breaks are dropped) |
 | `body` | `{"a": 1}` or `"text"` | objects become JSON |
+| `body_b64` | `"iVBORw0KGgo…"` | a binary body (an image, an upload), base64 — sent byte for byte |
 | `timeout` | `30` | seconds, 1–240 |
+
+> [!TIP]
+> **Sealed request.** Send `{"id", "deliver": "branch", "sealed": {"iv", "data"}}` instead of the fields above:
+> `data` is the request (with its answer `key`) as JSON, encrypted with AES-256-GCM using the repository secret
+> `RELAY_KEY` (12-byte `iv`, tag appended). The address, headers and body then never appear in the event payload.
+> Set it once: `gh secret set RELAY_KEY` with a random 32-byte key, base64.
 
 ## 🧰 Clients
 
@@ -200,6 +207,7 @@ Every client has `get` · `post` · `put` · `patch` · `delete` and `relay(meth
 | `ok` | ✅ the target answered with a 2xx status |
 | `status` | the HTTP status (`0` when there was no answer) |
 | `content_type` / `contentType` | the answer's `Content-Type` |
+| `headers` | the answer's headers, `[name, value]` pairs in order (`Set-Cookie` may repeat) |
 | `duration_ms` / `durationMs` | time spent on the runner |
 | `error` | why it failed, when there was no answer at all |
 | `text()` · `json()` · `bytes()` | the body |

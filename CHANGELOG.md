@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — 2026-12-08
+- **Response headers**: every answer now has `headers` (`[name, value]` pairs, `Set-Cookie` kept per line).
+- **Binary bodies**: `body_b64` sends a body byte for byte (uploads, images).
+- **Sealed requests**: `sealed` carries the whole request (address, headers, body, answer key) encrypted with the
+  repository secret `RELAY_KEY` (AES-256-GCM), so nothing of it is in the event payload. Optional; plain requests
+  work as before.
+
 ## 1.3.0 — 2026-12-07
 - **Batch mode**: up to 20 requests in one runner start, in parallel — `batch()` in every client.
 - Test page: Single / Batch switch.

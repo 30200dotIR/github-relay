@@ -19,8 +19,15 @@ jobs:
     steps:
       # The request is read straight from the event file, not from step `env:` (GitHub prints `env:` in the public log),
       # and nothing about the request or the answer is printed.
+      # A sealed request (`sealed`: AES-256-GCM with the repository secret RELAY_KEY) keeps the address, headers,
+      # body and answer key out of the event payload entirely; it is opened here, in memory.
       - name: Execute HTTP request
+        env:
+          RELAY_KEY: ${{ secrets.RELAY_KEY }}
         run: |
+          if grep -q '"sealed"' "$GITHUB_EVENT_PATH"; then
+            python3 -c "import cryptography" 2>/dev/null || pip install --quiet --break-system-packages cryptography
+          fi
           python3 << 'PYEOF'
           import base64, json, os, re, subprocess, tempfile, time
           from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +35,20 @@ jobs:
           payload = json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('client_payload') or {}
           req_id = str(payload.get('id') or '')
           os.makedirs('/tmp/relay-result', exist_ok=True)
+          sealed = payload.get('sealed')
+          if isinstance(sealed, dict):
+              from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+              try:
+                  key = base64.b64decode(os.environ.get('RELAY_KEY') or '')
+                  opened = json.loads(AESGCM(key).decrypt(base64.b64decode(sealed.get('iv') or ''),
+                                                          base64.b64decode(sealed.get('data') or ''), None))
+              except Exception:
+                  opened = {'url': '', 'error': 'sealed request could not be opened (RELAY_KEY)'}
+              payload = dict(payload, **opened)
+          # The answer key, for the step that seals the answer (it may have come inside the sealed request).
+          if payload.get('key'):
+              with open('/tmp/relay-result/key', 'w') as f:
+                  f.write(str(payload['key']))
           METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 
           def fail(msg, start):
@@ -37,9 +58,12 @@ jobs:
           def run(req):
               """One request with curl; returns its result (never raises)."""
               start = int(time.time() * 1000)
+              if req.get('error'):
+                  return fail(str(req['error']), start)
               method = str(req.get('method') or 'GET').upper()
               url = str(req.get('url') or '')
               body = req.get('body') or ''
+              body_b64 = req.get('body_b64')   # a binary body, base64
               headers = req.get('headers') or {}
               try:
                   timeout = max(1, min(int(req.get('timeout') or 30), 240))
@@ -49,14 +73,20 @@ jobs:
                   return fail(f'unsupported method {method}', start)
               if not re.match(r'^https?://', url):
                   return fail('url must start with http:// or https://', start)
+              head_path = tempfile.NamedTemporaryFile(delete=False, suffix='.head').name
               cmd = ['curl', '-sS', '--compressed', '-X', method, '--max-time', str(timeout),  # --compressed: gzip answers come back plain
-                     '-w', '\n__STATUS__:%{http_code}\n__CTYPE__:%{content_type}']
+                     '-D', head_path, '-w', '\n__STATUS__:%{http_code}\n__CTYPE__:%{content_type}']
               if isinstance(headers, dict):
                   for k, v in headers.items():
                       if '\n' in f'{k}{v}' or '\r' in f'{k}{v}':
                           continue  # no header injection
                       cmd += ['-H', f'{k}: {v}']
-              if body:
+              if isinstance(body_b64, str) and body_b64:
+                  body_path = tempfile.NamedTemporaryFile(delete=False, suffix='.req').name
+                  with open(body_path, 'wb') as f:
+                      f.write(base64.b64decode(body_b64))
+                  cmd += ['--data-binary', '@' + body_path]
+              elif body:
                   cmd += ['--data-raw', body if isinstance(body, str) else json.dumps(body)]
               tmp_path = tempfile.NamedTemporaryFile(delete=False, suffix='.bin').name
               proc = subprocess.run(cmd + ['-o', tmp_path, url], capture_output=True, text=True)
@@ -71,9 +101,22 @@ jobs:
                       ctype = line.split(':', 1)[1]
               with open(tmp_path, 'rb') as f:
                   body_b64 = base64.b64encode(f.read()).decode()
+              # The answer's headers, [name, value] pairs in order (Set-Cookie may repeat), from the last response
+              # block (an interim 100 Continue comes first). Hop-by-hop and length/encoding headers are left out:
+              # the body here is already decoded.
+              headers_out, block = [], []
+              with open(head_path, 'r', errors='replace') as f:
+                  for line in f.read().splitlines():
+                      if line.startswith('HTTP/'):
+                          block = []
+                      elif ':' in line:
+                          name, value = line.split(':', 1)
+                          block.append([name.strip(), value.strip()])
+              skip = {'transfer-encoding', 'content-encoding', 'content-length', 'connection', 'keep-alive'}
+              headers_out = [h for h in block if h[0].lower() not in skip]
               # ok: the target answered with a 2xx status. Any answer is still returned with its status.
               return {'ok': 200 <= status < 300, 'status': status, 'content_type': ctype, 'body_b64': body_b64,
-                      'error': None, 'duration_ms': int(time.time() * 1000) - start}
+                      'headers': headers_out, 'error': None, 'duration_ms': int(time.time() * 1000) - start}
 
           # Batch mode: `requests` (up to 20) all run at once in this one runner; otherwise a single request.
           batch = payload.get('requests')
@@ -116,7 +159,8 @@ jobs:
           import base64, json, os
           from cryptography.hazmat.primitives.ciphers.aead import AESGCM
           payload = json.load(open(os.environ['GITHUB_EVENT_PATH'])).get('client_payload') or {}
-          key = base64.b64decode(payload.get('key') or '')
+          key_text = payload.get('key') or (open('/tmp/relay-result/key').read() if os.path.exists('/tmp/relay-result/key') else '')
+          key = base64.b64decode(key_text or '')
           if len(key) != 32:
               raise SystemExit(1)  # no key, no answer on the branch: never write plain text
           iv = os.urandom(12)
